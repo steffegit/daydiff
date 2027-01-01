@@ -5,8 +5,11 @@ import {
   type ActivityStatus,
   type Allocation,
   type Billability,
+  type Client,
   type Evidence,
   type Locale,
+  type Project,
+  type WorkMode,
   type OutputFormat,
   type PolicyDocument,
   type Profile,
@@ -29,7 +32,16 @@ interface ProfileRow {
   id: string; name: string; kind: ProfileKind; locale: Locale; timezone: string;
   working_days: string; holidays: string; authorized_roots: string; exclusions: string;
   client_boundary: string | null; checkpoint: string | null; join_minutes: number;
-  no_diacritics: number; created_at: string;
+  no_diacritics: number; work_mode: WorkMode; active_client_id: string | null;
+  active_project_id: string | null; created_at: string;
+}
+interface ClientRow {
+  id: string; profile_id: string; name: string; code: string | null; color: string | null;
+  created_at: string; updated_at: string;
+}
+interface ProjectRow {
+  id: string; profile_id: string; client_id: string | null; name: string; code: string | null;
+  color: string | null; role: string | null; created_at: string; updated_at: string;
 }
 interface SourceRow {
   id: string; profile_id: string; type: SourceType; locator: string; parser_version: string;
@@ -39,12 +51,13 @@ interface SourceRow {
 interface EvidenceRow {
   id: string; profile_id: string; source_id: string; native_id: string; timestamp: string;
   end_timestamp: string | null; actor: string | null; locator: string; digest: string;
-  excerpt: string; evidence_type: string; title: string; project: string | null; issue: string | null;
+  excerpt: string; evidence_type: string; title: string; project: string | null; client: string | null; issue: string | null;
   metadata: string; deleted: number; created_at: string;
 }
 interface ActivityRow {
   id: string; profile_id: string; title: string; original_title: string; title_ro: string | null; status: ActivityStatus;
-  original_status: ActivityStatus; project: string | null; client: string | null; issue: string | null;
+  original_status: ActivityStatus; project: string | null; client: string | null;
+  client_id: string | null; project_id: string | null; role: string | null; issue: string | null;
   confidence_reason: string; private: number; context: string | null; context_ro: string | null;
   blocker: string | null; blocker_ro: string | null;
   excluded: number; revision: number; created_at: string; updated_at: string;
@@ -83,7 +96,20 @@ function mapProfile(row: ProfileRow): Profile {
     workingDays: parseJson(row.working_days), holidays: parseJson(row.holidays),
     authorizedRoots: parseJson(row.authorized_roots), exclusions: parseJson(row.exclusions),
     clientBoundary: row.client_boundary, checkpoint: row.checkpoint, joinMinutes: row.join_minutes,
-    noDiacritics: Boolean(row.no_diacritics), createdAt: row.created_at,
+    noDiacritics: Boolean(row.no_diacritics), workMode: row.work_mode,
+    activeClientId: row.active_client_id, activeProjectId: row.active_project_id, createdAt: row.created_at,
+  };
+}
+function mapClient(row: ClientRow): Client {
+  return {
+    id: row.id, profileId: row.profile_id, name: row.name, code: row.code, color: row.color,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+function mapProject(row: ProjectRow): Project {
+  return {
+    id: row.id, profileId: row.profile_id, clientId: row.client_id, name: row.name, code: row.code,
+    color: row.color, role: row.role, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 function mapSource(row: SourceRow): Source {
@@ -99,7 +125,7 @@ function mapEvidence(row: EvidenceRow): Evidence {
     id: row.id, profileId: row.profile_id, sourceId: row.source_id, nativeId: row.native_id,
     timestamp: row.timestamp, endTimestamp: row.end_timestamp, actor: row.actor, locator: row.locator,
     digest: row.digest, excerpt: row.excerpt, evidenceType: row.evidence_type, title: row.title,
-    project: row.project, issue: row.issue, metadata: parseJson(row.metadata), deleted: Boolean(row.deleted),
+    project: row.project, client: row.client, issue: row.issue, metadata: parseJson(row.metadata), deleted: Boolean(row.deleted),
     createdAt: row.created_at,
   };
 }
@@ -107,6 +133,7 @@ function mapActivity(row: ActivityRow): Activity {
   return {
     id: row.id, profileId: row.profile_id, title: row.title, originalTitle: row.original_title,
     titleRo: row.title_ro, status: row.status, originalStatus: row.original_status, project: row.project, client: row.client,
+    clientId: row.client_id, projectId: row.project_id, role: row.role,
     issue: row.issue, confidenceReason: row.confidence_reason, private: Boolean(row.private),
     context: row.context, contextRo: row.context_ro, blocker: row.blocker, blockerRo: row.blocker_ro,
     excluded: Boolean(row.excluded), revision: row.revision,
@@ -163,19 +190,21 @@ export class Repository {
   createProfile(input: {
     id: string; name?: string; kind?: ProfileKind; locale?: Locale; timezone: string;
     workingDays?: number[]; holidays?: string[]; authorizedRoots?: string[]; exclusions?: string[];
-    clientBoundary?: string | null; noDiacritics?: boolean;
+    clientBoundary?: string | null; noDiacritics?: boolean; workMode?: WorkMode;
   }): Profile {
     const existing = this.getProfile(input.id);
     if (existing) return existing;
     const now = this.clock();
+    const kind = input.kind ?? 'work';
+    const workMode = input.workMode ?? (kind === 'client' ? 'outsourcing' : kind === 'personal' ? 'personal' : 'company_employee');
     this.db.prepare(`INSERT INTO profiles(
       id,name,kind,locale,timezone,working_days,holidays,authorized_roots,exclusions,client_boundary,
-      checkpoint,join_minutes,no_diacritics,created_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      input.id, input.name ?? input.id, input.kind ?? 'work', input.locale ?? 'en', input.timezone,
+      checkpoint,join_minutes,no_diacritics,work_mode,active_client_id,active_project_id,created_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      input.id, input.name ?? input.id, kind, input.locale ?? 'en', input.timezone,
       JSON.stringify(input.workingDays ?? [1, 2, 3, 4, 5]), JSON.stringify(input.holidays ?? []),
       JSON.stringify(input.authorizedRoots ?? []), JSON.stringify(input.exclusions ?? []),
-      input.clientBoundary ?? null, null, 10, input.noDiacritics ? 1 : 0, now,
+      input.clientBoundary ?? null, null, 10, input.noDiacritics ? 1 : 0, workMode, null, null, now,
     );
     return this.requireProfile(input.id);
   }
@@ -192,15 +221,250 @@ export class Repository {
   listProfiles(): Profile[] {
     return (this.db.prepare('SELECT * FROM profiles ORDER BY id').all() as ProfileRow[]).map(mapProfile);
   }
-  updateProfile(id: string, changes: Partial<Pick<Profile, 'checkpoint' | 'authorizedRoots' | 'exclusions' | 'locale' | 'noDiacritics' | 'joinMinutes'>>): Profile {
+  updateProfile(id: string, changes: Partial<Pick<Profile,
+    'checkpoint' | 'authorizedRoots' | 'exclusions' | 'locale' | 'noDiacritics' | 'joinMinutes'
+    | 'name' | 'workMode' | 'activeClientId' | 'activeProjectId' | 'clientBoundary'
+  >>): Profile {
     const current = this.requireProfile(id);
-    this.db.prepare(`UPDATE profiles SET checkpoint=?,authorized_roots=?,exclusions=?,locale=?,no_diacritics=?,join_minutes=? WHERE id=?`).run(
+    const activeClientId = changes.activeClientId === undefined ? current.activeClientId : changes.activeClientId;
+    let activeProjectId = changes.activeProjectId === undefined ? current.activeProjectId : changes.activeProjectId;
+    if (activeClientId !== null) this.requireClientForProfile(activeClientId, id);
+    if (activeProjectId !== null) {
+      const project = this.requireProjectForProfile(activeProjectId, id);
+      if (activeClientId !== null && project.clientId !== null && project.clientId !== activeClientId) {
+        throw new Error('Project does not belong to the active client');
+      }
+      if (activeClientId === null && project.clientId !== null) {
+        // Selecting a project without an explicit client keeps the filter coherent.
+        if (changes.activeClientId === undefined && changes.activeProjectId !== undefined) {
+          this.requireClientForProfile(project.clientId, id);
+          return this.updateProfile(id, { ...changes, activeClientId: project.clientId });
+        }
+      }
+    }
+    if (changes.activeClientId !== undefined && changes.activeClientId !== current.activeClientId && changes.activeProjectId === undefined) {
+      if (activeProjectId !== null) {
+        const project = this.requireProjectForProfile(activeProjectId, id);
+        if (activeClientId === null || project.clientId !== activeClientId) activeProjectId = null;
+      }
+    }
+    this.db.prepare(`UPDATE profiles SET checkpoint=?,authorized_roots=?,exclusions=?,locale=?,no_diacritics=?,join_minutes=?,
+      name=?,work_mode=?,active_client_id=?,active_project_id=?,client_boundary=? WHERE id=?`).run(
       changes.checkpoint === undefined ? current.checkpoint : changes.checkpoint,
       JSON.stringify(changes.authorizedRoots ?? current.authorizedRoots),
       JSON.stringify(changes.exclusions ?? current.exclusions), changes.locale ?? current.locale,
-      (changes.noDiacritics ?? current.noDiacritics) ? 1 : 0, changes.joinMinutes ?? current.joinMinutes, id,
+      (changes.noDiacritics ?? current.noDiacritics) ? 1 : 0, changes.joinMinutes ?? current.joinMinutes,
+      changes.name ?? current.name, changes.workMode ?? current.workMode, activeClientId, activeProjectId,
+      changes.clientBoundary === undefined ? current.clientBoundary : changes.clientBoundary, id,
     );
     return this.requireProfile(id);
+  }
+
+  listClients(profileId: string): Client[] {
+    this.requireProfile(profileId);
+    return (this.db.prepare('SELECT * FROM clients WHERE profile_id=? ORDER BY name COLLATE NOCASE,id').all(profileId) as ClientRow[]).map(mapClient);
+  }
+  getClient(id: string): Client | null {
+    const row = this.db.prepare('SELECT * FROM clients WHERE id=?').get(id) as ClientRow | undefined;
+    return row ? mapClient(row) : null;
+  }
+  requireClient(id: string): Client {
+    const client = this.getClient(id);
+    if (!client) throw new Error(`Client not found: ${id}`);
+    return client;
+  }
+  requireClientForProfile(id: string, profileId: string): Client {
+    const client = this.getClient(id);
+    if (!client) throw new Error(`Client not found: ${id}`);
+    if (client.profileId !== profileId) throw new Error('Cross-profile client access rejected');
+    return client;
+  }
+  findClientByName(profileId: string, name: string): Client | null {
+    const normalized = name.trim().toLowerCase();
+    if (!normalized) return null;
+    const row = this.db.prepare('SELECT * FROM clients WHERE profile_id=? AND lower(name)=? ORDER BY id LIMIT 1').get(profileId, normalized) as ClientRow | undefined;
+    return row ? mapClient(row) : null;
+  }
+  createClient(input: { profileId: string; id?: string; name: string; code?: string | null; color?: string | null }): Client {
+    this.requireProfile(input.profileId);
+    const name = input.name.trim();
+    if (!name) throw new Error('Client name is required');
+    const existing = this.findClientByName(input.profileId, name);
+    if (existing) return existing;
+    const id = input.id ?? stableId('client', input.profileId, name.toLowerCase());
+    const clash = this.getClient(id);
+    if (clash) {
+      if (clash.profileId !== input.profileId) throw new Error('Cross-profile client access rejected');
+      return clash;
+    }
+    const now = this.clock();
+    this.db.prepare('INSERT INTO clients(id,profile_id,name,code,color,created_at,updated_at) VALUES (?,?,?,?,?,?,?)').run(
+      id, input.profileId, name, input.code?.trim() || null, input.color?.trim() || null, now, now,
+    );
+    this.audit(input.profileId, 'client', id, 'created', null, { name }, 'Client created');
+    return this.requireClientForProfile(id, input.profileId);
+  }
+  updateClient(profileId: string, id: string, changes: { name?: string; code?: string | null; color?: string | null }): Client {
+    const current = this.requireClientForProfile(id, profileId);
+    const name = changes.name === undefined ? current.name : changes.name.trim();
+    if (!name) throw new Error('Client name is required');
+    if (changes.name !== undefined && name.toLowerCase() !== current.name.toLowerCase()) {
+      const duplicate = this.findClientByName(profileId, name);
+      if (duplicate && duplicate.id !== id) throw new Error('A client with this name already exists');
+    }
+    const next = {
+      ...current, name,
+      code: changes.code === undefined ? current.code : changes.code?.trim() || null,
+      color: changes.color === undefined ? current.color : changes.color?.trim() || null,
+      updatedAt: this.clock(),
+    };
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE clients SET name=?,code=?,color=?,updated_at=? WHERE id=? AND profile_id=?').run(
+        next.name, next.code, next.color, next.updatedAt, id, profileId,
+      );
+      if (next.name !== current.name) {
+        this.db.prepare('UPDATE activities SET client=?,revision=revision+1,updated_at=? WHERE profile_id=? AND client_id=?').run(
+          next.name, next.updatedAt, profileId, id,
+        );
+        this.db.prepare('UPDATE profiles SET client_boundary=? WHERE id=? AND client_boundary=?').run(
+          next.name, profileId, current.name,
+        );
+      }
+      this.audit(profileId, 'client', id, 'client', current, next, 'User updated client');
+      this.markReportsStale(profileId);
+    })();
+    return this.requireClientForProfile(id, profileId);
+  }
+  deleteClient(profileId: string, id: string): void {
+    const current = this.requireClientForProfile(id, profileId);
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE profiles SET active_client_id=NULL,active_project_id=NULL WHERE id=? AND active_client_id=?').run(profileId, id);
+      this.db.prepare('DELETE FROM clients WHERE id=? AND profile_id=?').run(id, profileId);
+      this.audit(profileId, 'client', id, 'deleted', current, null, 'User deleted client');
+      this.markReportsStale(profileId);
+    })();
+  }
+
+  listProjects(profileId: string, clientId?: string | null): Project[] {
+    this.requireProfile(profileId);
+    if (clientId) this.requireClientForProfile(clientId, profileId);
+    const rows = clientId
+      ? this.db.prepare('SELECT * FROM projects WHERE profile_id=? AND client_id=? ORDER BY name COLLATE NOCASE,id').all(profileId, clientId) as ProjectRow[]
+      : this.db.prepare('SELECT * FROM projects WHERE profile_id=? ORDER BY name COLLATE NOCASE,id').all(profileId) as ProjectRow[];
+    return rows.map(mapProject);
+  }
+  getProject(id: string): Project | null {
+    const row = this.db.prepare('SELECT * FROM projects WHERE id=?').get(id) as ProjectRow | undefined;
+    return row ? mapProject(row) : null;
+  }
+  requireProject(id: string): Project {
+    const project = this.getProject(id);
+    if (!project) throw new Error(`Project not found: ${id}`);
+    return project;
+  }
+  requireProjectForProfile(id: string, profileId: string): Project {
+    const project = this.getProject(id);
+    if (!project) throw new Error(`Project not found: ${id}`);
+    if (project.profileId !== profileId) throw new Error('Cross-profile project access rejected');
+    return project;
+  }
+  findProjectByName(profileId: string, name: string, clientId?: string | null): Project | null {
+    const normalized = name.trim().toLowerCase();
+    if (!normalized) return null;
+    const row = clientId
+      ? this.db.prepare('SELECT * FROM projects WHERE profile_id=? AND lower(name)=? AND client_id=? ORDER BY id LIMIT 1').get(profileId, normalized, clientId) as ProjectRow | undefined
+      : this.db.prepare('SELECT * FROM projects WHERE profile_id=? AND lower(name)=? ORDER BY id LIMIT 1').get(profileId, normalized) as ProjectRow | undefined;
+    return row ? mapProject(row) : null;
+  }
+  createProject(input: {
+    profileId: string; id?: string; clientId?: string | null; name: string; code?: string | null;
+    color?: string | null; role?: string | null;
+  }): Project {
+    this.requireProfile(input.profileId);
+    const name = input.name.trim();
+    if (!name) throw new Error('Project name is required');
+    const clientId = input.clientId ?? null;
+    if (clientId !== null) this.requireClientForProfile(clientId, input.profileId);
+    const existing = this.findProjectByName(input.profileId, name, clientId);
+    if (existing) return existing;
+    const id = input.id ?? stableId('project', input.profileId, clientId ?? '', name.toLowerCase());
+    const clash = this.getProject(id);
+    if (clash) {
+      if (clash.profileId !== input.profileId) throw new Error('Cross-profile project access rejected');
+      return clash;
+    }
+    const now = this.clock();
+    this.db.prepare('INSERT INTO projects(id,profile_id,client_id,name,code,color,role,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)').run(
+      id, input.profileId, clientId, name, input.code?.trim() || null, input.color?.trim() || null,
+      input.role?.trim() || null, now, now,
+    );
+    this.audit(input.profileId, 'project', id, 'created', null, { name, clientId }, 'Project created');
+    return this.requireProjectForProfile(id, input.profileId);
+  }
+  updateProject(profileId: string, id: string, changes: {
+    name?: string; clientId?: string | null; code?: string | null; color?: string | null; role?: string | null;
+  }): Project {
+    const current = this.requireProjectForProfile(id, profileId);
+    const name = changes.name === undefined ? current.name : changes.name.trim();
+    if (!name) throw new Error('Project name is required');
+    const clientId = changes.clientId === undefined ? current.clientId : changes.clientId;
+    if (clientId !== null) this.requireClientForProfile(clientId, profileId);
+    if (changes.name !== undefined && name.toLowerCase() !== current.name.toLowerCase()) {
+      const duplicate = this.findProjectByName(profileId, name, clientId);
+      if (duplicate && duplicate.id !== id) throw new Error('A project with this name already exists for this client');
+    }
+    const next: Project = {
+      ...current, name, clientId,
+      code: changes.code === undefined ? current.code : changes.code?.trim() || null,
+      color: changes.color === undefined ? current.color : changes.color?.trim() || null,
+      role: changes.role === undefined ? current.role : changes.role?.trim() || null,
+      updatedAt: this.clock(),
+    };
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE projects SET client_id=?,name=?,code=?,color=?,role=?,updated_at=? WHERE id=? AND profile_id=?').run(
+        next.clientId, next.name, next.code, next.color, next.role, next.updatedAt, id, profileId,
+      );
+      if (next.name !== current.name) {
+        this.db.prepare('UPDATE activities SET project=?,revision=revision+1,updated_at=? WHERE profile_id=? AND project_id=?').run(
+          next.name, next.updatedAt, profileId, id,
+        );
+      }
+      if (next.clientId !== current.clientId) {
+        const client = next.clientId ? this.requireClientForProfile(next.clientId, profileId) : null;
+        this.db.prepare('UPDATE activities SET client_id=?,client=COALESCE(?,client),revision=revision+1,updated_at=? WHERE profile_id=? AND project_id=?').run(
+          next.clientId, client?.name ?? null, next.updatedAt, profileId, id,
+        );
+      }
+      this.audit(profileId, 'project', id, 'project', current, next, 'User updated project');
+      this.markReportsStale(profileId);
+    })();
+    return this.requireProjectForProfile(id, profileId);
+  }
+  deleteProject(profileId: string, id: string): void {
+    const current = this.requireProjectForProfile(id, profileId);
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE profiles SET active_project_id=NULL WHERE id=? AND active_project_id=?').run(profileId, id);
+      this.db.prepare('DELETE FROM projects WHERE id=? AND profile_id=?').run(id, profileId);
+      this.audit(profileId, 'project', id, 'deleted', current, null, 'User deleted project');
+      this.markReportsStale(profileId);
+    })();
+  }
+  ensureClientByName(profileId: string, name: string): Client | null {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    return this.findClientByName(profileId, trimmed) ?? this.createClient({ profileId, name: trimmed });
+  }
+  ensureProjectByName(profileId: string, name: string, clientId?: string | null): Project | null {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const exact = this.findProjectByName(profileId, trimmed, clientId ?? null);
+    if (exact) return exact;
+    const unlinked = this.findProjectByName(profileId, trimmed, null);
+    if (unlinked) {
+      if (clientId && unlinked.clientId === null) return this.updateProject(profileId, unlinked.id, { clientId });
+      return unlinked;
+    }
+    return this.createProject({ profileId, name: trimmed, clientId: clientId ?? null });
   }
 
   upsertSource(input: { profileId: string; type: SourceType; locator: string; parserVersion: string; hidden?: boolean; enabled?: boolean }): Source {
@@ -284,21 +548,22 @@ export class Repository {
     this.db.prepare('DELETE FROM review_exclusions WHERE id=?').run(id);
   }
 
-  upsertEvidence(input: Omit<Evidence, 'id' | 'deleted' | 'createdAt'>): { evidence: Evidence; duplicate: boolean } {
+  upsertEvidence(input: Omit<Evidence, 'id' | 'deleted' | 'createdAt' | 'client'> & { client?: string | null }): { evidence: Evidence; duplicate: boolean } {
     const id = stableId('ev', input.profileId, input.sourceId, input.nativeId);
+    const client = input.client ?? null;
     const existing = this.db.prepare('SELECT * FROM evidence WHERE id=?').get(id) as EvidenceRow | undefined;
     if (existing) {
       if (existing.digest === input.digest) return { evidence: mapEvidence(existing), duplicate: true };
-      this.db.prepare(`UPDATE evidence SET timestamp=?,end_timestamp=?,actor=?,locator=?,digest=?,excerpt=?,evidence_type=?,title=?,project=?,issue=?,metadata=?,deleted=0 WHERE id=?`).run(
+      this.db.prepare(`UPDATE evidence SET timestamp=?,end_timestamp=?,actor=?,locator=?,digest=?,excerpt=?,evidence_type=?,title=?,project=?,client=?,issue=?,metadata=?,deleted=0 WHERE id=?`).run(
         input.timestamp, input.endTimestamp, input.actor, input.locator, input.digest, input.excerpt,
-        input.evidenceType, input.title, input.project, input.issue, JSON.stringify(input.metadata), id,
+        input.evidenceType, input.title, input.project, client, input.issue, JSON.stringify(input.metadata), id,
       );
       return { evidence: this.requireEvidence(id), duplicate: false };
     }
-    this.db.prepare(`INSERT INTO evidence(id,profile_id,source_id,native_id,timestamp,end_timestamp,actor,locator,digest,excerpt,evidence_type,title,project,issue,metadata,deleted,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`).run(
+    this.db.prepare(`INSERT INTO evidence(id,profile_id,source_id,native_id,timestamp,end_timestamp,actor,locator,digest,excerpt,evidence_type,title,project,client,issue,metadata,deleted,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)`).run(
       id, input.profileId, input.sourceId, input.nativeId, input.timestamp, input.endTimestamp, input.actor,
-      input.locator, input.digest, input.excerpt, input.evidenceType, input.title, input.project, input.issue,
+      input.locator, input.digest, input.excerpt, input.evidenceType, input.title, input.project, client, input.issue,
       JSON.stringify(input.metadata), this.clock(),
     );
     return { evidence: this.requireEvidence(id), duplicate: false };
@@ -330,17 +595,77 @@ export class Repository {
     })();
   }
 
+  resolveActivityContext(profileId: string, input: {
+    client?: string | null; project?: string | null; clientId?: string | null; projectId?: string | null; role?: string | null;
+  }, current?: Activity): { client: string | null; project: string | null; clientId: string | null; projectId: string | null; role: string | null } {
+    let clientId = input.clientId !== undefined ? input.clientId : (current?.clientId ?? null);
+    let projectId = input.projectId !== undefined ? input.projectId : (current?.projectId ?? null);
+    let client = input.client !== undefined ? (input.client?.trim() || null) : (current?.client ?? null);
+    let project = input.project !== undefined ? (input.project?.trim() || null) : (current?.project ?? null);
+    const role = input.role !== undefined ? (input.role?.trim() || null) : (current?.role ?? null);
+
+    let clientEntity = clientId !== null ? this.requireClientForProfile(clientId, profileId) : null;
+    let projectEntity = projectId !== null ? this.requireProjectForProfile(projectId, profileId) : null;
+
+    if (input.clientId !== undefined && clientEntity) client = clientEntity.name;
+
+    if (projectEntity && input.projectId !== undefined) {
+      project = projectEntity.name;
+      if (input.clientId === undefined && projectEntity.clientId !== null) {
+        clientEntity = this.requireClientForProfile(projectEntity.clientId, profileId);
+        clientId = clientEntity.id;
+        client = clientEntity.name;
+      }
+    }
+    if (input.clientId !== undefined && input.projectId === undefined && projectEntity
+      && projectEntity.clientId !== null && projectEntity.clientId !== clientId) {
+      projectId = null;
+      projectEntity = null;
+      if (input.project === undefined) project = null;
+    }
+    if (projectEntity && clientId !== null && projectEntity.clientId !== null && projectEntity.clientId !== clientId) {
+      throw new Error('Project does not belong to client');
+    }
+    if (projectEntity && clientId === null && projectEntity.clientId !== null) {
+      clientEntity = this.requireClientForProfile(projectEntity.clientId, profileId);
+      clientId = clientEntity.id;
+      client = clientEntity.name;
+    }
+    if (input.client !== undefined && input.clientId === undefined) {
+      const matched = client ? this.findClientByName(profileId, client) : null;
+      clientId = matched?.id ?? null;
+      if (matched) client = matched.name;
+    }
+    if (input.project !== undefined && input.projectId === undefined) {
+      const matched = project ? this.findProjectByName(profileId, project, clientId) ?? this.findProjectByName(profileId, project, null) : null;
+      projectId = matched?.id ?? null;
+      if (matched) {
+        project = matched.name;
+        if (clientId === null && matched.clientId !== null) {
+          const owner = this.requireClientForProfile(matched.clientId, profileId);
+          clientId = owner.id;
+          client = owner.name;
+        }
+      }
+    }
+    if (input.clientId === null && input.client === undefined) client = null;
+    if (input.projectId === null && input.project === undefined) project = null;
+    return { client, project, clientId, projectId, role };
+  }
+
   createActivity(input: {
     profileId: string; title: string; titleRo?: string | null; status?: ActivityStatus; project?: string | null; client?: string | null;
+    clientId?: string | null; projectId?: string | null; role?: string | null;
     issue?: string | null; confidenceReason?: string; private?: boolean; context?: string | null; contextRo?: string | null;
     blocker?: string | null; blockerRo?: string | null; excluded?: boolean; stableKey?: string;
   }): Activity {
     const id = stableId('act', input.profileId, input.stableKey ?? `${input.title}\u001f${this.clock()}`);
     const now = this.clock();
-    this.db.prepare(`INSERT INTO activities(id,profile_id,title,original_title,title_ro,status,original_status,project,client,issue,confidence_reason,private,context,context_ro,blocker,blocker_ro,excluded,revision,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`).run(
+    const context = this.resolveActivityContext(input.profileId, input);
+    this.db.prepare(`INSERT INTO activities(id,profile_id,title,original_title,title_ro,status,original_status,project,client,client_id,project_id,role,issue,confidence_reason,private,context,context_ro,blocker,blocker_ro,excluded,revision,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`).run(
       id, input.profileId, input.title, input.title, input.titleRo ?? null, input.status ?? 'unknown', input.status ?? 'unknown',
-      input.project ?? null, input.client ?? null, input.issue ?? null,
+      context.project, context.client, context.clientId, context.projectId, context.role, input.issue ?? null,
       input.confidenceReason ?? 'Manually added; no inference applied', input.private ? 1 : 0,
       input.context ?? null, input.contextRo ?? null, input.blocker ?? null, input.blockerRo ?? null,
       input.excluded ? 1 : 0, now, now,
@@ -370,18 +695,19 @@ export class Repository {
     if (activity.profileId !== evidence.profileId) throw new Error('Cross-profile evidence link rejected');
     this.db.prepare('INSERT OR IGNORE INTO activity_evidence(activity_id,evidence_id,part_id) VALUES (?,?,?)').run(activityId, evidenceId, partId);
   }
-  updateActivity(id: string, changes: Partial<Pick<Activity, 'title' | 'titleRo' | 'status' | 'project' | 'client' | 'issue' | 'private' | 'context' | 'contextRo' | 'blocker' | 'blockerRo' | 'excluded' | 'confidenceReason'>>, reason = 'User review'): Activity {
+  updateActivity(id: string, changes: Partial<Pick<Activity, 'title' | 'titleRo' | 'status' | 'project' | 'client' | 'clientId' | 'projectId' | 'role' | 'issue' | 'private' | 'context' | 'contextRo' | 'blocker' | 'blockerRo' | 'excluded' | 'confidenceReason'>>, reason = 'User review'): Activity {
     const current = this.requireActivity(id);
-    const next = { ...current, ...changes, revision: current.revision + 1, updatedAt: this.clock() };
+    const context = this.resolveActivityContext(current.profileId, changes, current);
+    const next = { ...current, ...changes, ...context, revision: current.revision + 1, updatedAt: this.clock() };
     if (changes.title !== undefined && changes.title !== current.title && changes.titleRo === undefined) {
       next.titleRo = null;
       next.contextRo = null;
       next.blockerRo = null;
     }
     this.db.transaction(() => {
-      this.db.prepare(`UPDATE activities SET title=?,title_ro=?,status=?,project=?,client=?,issue=?,confidence_reason=?,private=?,context=?,context_ro=?,blocker=?,blocker_ro=?,excluded=?,revision=?,updated_at=? WHERE id=?`).run(
-        next.title, next.titleRo, next.status, next.project, next.client, next.issue, next.confidenceReason,
-        next.private ? 1 : 0, next.context, next.contextRo, next.blocker, next.blockerRo,
+      this.db.prepare(`UPDATE activities SET title=?,title_ro=?,status=?,project=?,client=?,client_id=?,project_id=?,role=?,issue=?,confidence_reason=?,private=?,context=?,context_ro=?,blocker=?,blocker_ro=?,excluded=?,revision=?,updated_at=? WHERE id=?`).run(
+        next.title, next.titleRo, next.status, next.project, next.client, next.clientId ?? null, next.projectId ?? null, next.role ?? null,
+        next.issue, next.confidenceReason, next.private ? 1 : 0, next.context, next.contextRo, next.blocker, next.blockerRo,
         next.excluded ? 1 : 0, next.revision, next.updatedAt, id,
       );
       this.audit(current.profileId, 'activity', id, 'activity', current, next, reason, next.revision);
@@ -394,6 +720,7 @@ export class Repository {
     const source = this.requireActivity(sourceId);
     if (target.profileId !== source.profileId) throw new Error('Cross-profile merge rejected');
     if (target.client && source.client && target.client !== source.client) throw new Error('Conflicting clients prevent merging');
+    if (target.clientId && source.clientId && target.clientId !== source.clientId) throw new Error('Conflicting clients prevent merging');
     this.db.transaction(() => {
       for (const evidence of source.evidence) this.linkEvidence(targetId, evidence.id);
       for (const entry of source.timeEntries) this.db.prepare('UPDATE time_entries SET activity_id=? WHERE id=?').run(targetId, entry.id);
@@ -424,6 +751,7 @@ export class Repository {
     const lastRemaining = remaining.map((part) => part.timestamp).sort().at(-1) ?? firstRemaining;
     const created = this.createActivity({
       profileId: source.profileId, title, status: source.status, project: source.project, client: source.client,
+      clientId: source.clientId ?? null, projectId: source.projectId ?? null, role: source.role ?? null,
       issue: selectedIssue, confidenceReason: 'User split selected excerpts from a multi-topic thread',
       private: source.private, context: source.context, blocker: source.blocker, excluded: source.excluded,
       stableKey: `part-split:${source.id}:${selectedHash}`,
@@ -458,6 +786,7 @@ export class Repository {
     if (selected.length !== evidenceIds.length) throw new Error('Split evidence must belong to the source activity');
     const created = this.createActivity({
       profileId: source.profileId, title, status: source.status, project: source.project, client: source.client,
+      clientId: source.clientId ?? null, projectId: source.projectId ?? null, role: source.role ?? null,
       issue: selected.find((item) => item.issue)?.issue ?? null, confidenceReason: 'User split from a multi-topic thread',
       private: source.private, context: source.context, blocker: source.blocker, excluded: source.excluded,
       stableKey: `${source.id}:split:${evidenceIds.sort().join(',')}`,
@@ -632,8 +961,9 @@ export class Repository {
     if (!event?.previous_value) return { undone: false, message: 'Nothing to undo' };
     if (event.entity_type === 'activity') {
       const previous = parseJson<Activity>(event.previous_value);
-      this.db.prepare(`UPDATE activities SET title=?,title_ro=?,status=?,project=?,client=?,issue=?,confidence_reason=?,private=?,context=?,context_ro=?,blocker=?,blocker_ro=?,excluded=?,revision=revision+1,updated_at=? WHERE id=?`).run(
-        previous.title, previous.titleRo ?? null, previous.status, previous.project, previous.client, previous.issue, previous.confidenceReason,
+      this.db.prepare(`UPDATE activities SET title=?,title_ro=?,status=?,project=?,client=?,client_id=?,project_id=?,role=?,issue=?,confidence_reason=?,private=?,context=?,context_ro=?,blocker=?,blocker_ro=?,excluded=?,revision=revision+1,updated_at=? WHERE id=?`).run(
+        previous.title, previous.titleRo ?? null, previous.status, previous.project, previous.client,
+        previous.clientId ?? null, previous.projectId ?? null, previous.role ?? null, previous.issue, previous.confidenceReason,
         previous.private ? 1 : 0, previous.context, previous.contextRo ?? null, previous.blocker, previous.blockerRo ?? null,
         previous.excluded ? 1 : 0, this.clock(), event.entity_id,
       );

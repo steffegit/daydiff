@@ -32,7 +32,10 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
 
   const loadAllocations = async (): Promise<void> => {
     try {
-      const result = await api<{ allocations: Allocation[] }>(`/api/allocations?profileId=${encodeURIComponent(state.profile.id)}`);
+      const query = new URLSearchParams({ profileId: state.profile.id });
+      if (state.filters.clientId) query.set('clientId', state.filters.clientId);
+      if (state.filters.projectId) query.set('projectId', state.filters.projectId);
+      const result = await api<{ allocations: Allocation[] }>(`/api/allocations?${query.toString()}`);
       setAllocations(result.allocations);
     } catch { /* allocation panel simply remains empty */ }
   };
@@ -45,7 +48,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
     return () => { cancelled = true; };
   }, [state.profile.id]);
 
-  useEffect(() => { void loadAllocations(); }, [state.profile.id, state.activities, state.profile.checkpoint]);
+  useEffect(() => { void loadAllocations(); }, [state.profile.id, state.activities, state.profile.checkpoint, state.filters.clientId, state.filters.projectId]);
 
   useEffect(() => {
     setFormat(audience === 'allocation' ? 'csv' : audience === 'worklog' ? 'json' : 'markdown');
@@ -58,7 +61,10 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
         await api(`/api/profile/${state.profile.id}`, { method: 'PATCH', body: { noDiacritics } });
       }
       const result = await api<ReportResult>('/api/report', {
-        method: 'POST', body: { profileId: state.profile.id, selectionId, audience, locale, format },
+        method: 'POST', body: {
+          profileId: state.profile.id, selectionId, audience, locale, format,
+          clientId: state.filters.clientId, projectId: state.filters.projectId,
+        },
       });
       setReport(result);
       if (audience === 'allocation') await loadAllocations();

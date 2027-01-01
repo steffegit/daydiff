@@ -7,7 +7,7 @@
 | Storage | Local SQLite via better-sqlite3, versioned migrations, WAL + synchronous=NORMAL, PRAGMA optimize, bounded/truncated WAL, incremental auto-vacuum, owner-only permissions, storage stats + compact/vacuum | `tests/storage-performance.test.ts`, CLI/UI storage tools |
 | Manual entry | Add offline activity + optional confirmed minutes directly in UI or `daydiff add` | Unit/integration test |
 | UTF-8 text/Markdown | One `.md`/`.txt` file, optional frontmatter `date`/`work_date`, heading title | Unit test |
-| Activity CSV | Exact header `external_id,date,title,project,issue,minutes,notes`; row-level quarantine | Unit/CLI tests |
+| Activity CSV | Header `external_id,date,title,project,issue,minutes,notes` plus optional `client`; row-level quarantine | Unit/CLI tests |
 | Calendar CSV | Exact header `external_id,start,end,title,attendance,project`; offset-bearing timestamps; only `attended`/`confirmed`/`yes` propose time | Unit tests |
 | Claude Code history | Local directory of `.jsonl`; message role/content, `sessionId`, timestamps; partial trailing record ignored with warning | Sanitized synthetic fixtures only |
 | Codex history | Local directory of `.jsonl`; `session_meta.payload.id`, `response_item` messages, timestamps; partial trailing record ignored with warning | Sanitized synthetic fixtures only |
