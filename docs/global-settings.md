@@ -5,8 +5,8 @@ Daydiff's settings live in a single dialog (`src/web/settings/SettingsDialog.tsx
 ## Sections
 
 - **General & appearance** — theme (`dark`, `light`, `system`), language (`en`, `ro`), active-profile timezone.
-- **Providers** — slot for the provider workspace (`providers`).
-- **Clients & projects** — slot for the work-context workspace (`clientsAndProjects`).
+- **Providers** — integrated `ProvidersSettings` panel (agent providers, local reader consent, review exclusions) plus saved provider defaults. Also supports a `providers` slot override.
+- **Clients & projects** — integrated work-context manager (work mode, clients, projects, roles) plus profile summary and saved client defaults. Also supports a `clientsAndProjects` slot override.
 - **Sources & imports** — source list, local discovery, preview/consent/import.
 - **Policy** — active policy status, JSON file/editor import, remove.
 - **Jira delivery** — connection verification, draft preparation, preflight, approve, submit, reconcile, link, reopen, correction, discard.
@@ -17,7 +17,7 @@ Technical copy (parser versions, source paths, Jira env vars, raw payloads, SQLi
 
 ## Backend API
 
-Migration `006_global_settings.sql` adds a singleton `global_settings` row. Profile tables are untouched, so profile isolation is preserved.
+Migration `008_global_settings.sql` adds a singleton `global_settings` row. Profile tables are untouched, so profile isolation is preserved.
 
 - `GET /api/settings` returns the persisted `GlobalSettings` document:
   `{ schemaVersion, locale, theme, timezone, retention: { cutoff }, providerDefaults, clientDefaults, updatedAt }`.
@@ -36,6 +36,9 @@ interface SettingsSlotProps {
   updateSettings: (patch: GlobalSettingsPatch) => Promise<GlobalSettings>;
   profile: Profile;
   locale: Locale;
+  state: ReviewState;
+  onChanged: () => Promise<void>;
+  onOpenManualImport?: () => void;
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }

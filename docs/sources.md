@@ -14,14 +14,41 @@ All adapters implement the same contract: `detect`, `preview`, `readSince`, `res
 | Adapter | Parser version | Tested input | Behaviour | Unsupported / notes |
 |---|---|---|---|---|
 | `text` | `text-1.0` | UTF-8 `.md` / `.txt`; optional frontmatter `date:` or `work_date:`; `# Heading` title | One note evidence item, redacted excerpt, single human snippet; timestamp noon local from date or file mtime | Non-UTF-8/binary, `.docx`, `.pdf`, rich attachments. A lone note proposes no duration unless imported via activity CSV minutes. |
-| `activity-csv` | `activity-csv-1.0` | Exact header `external_id,date,title,project,issue,minutes,notes`; dates `YYYY-MM-DD` | One evidence/activity per row; empty minutes = unknown (not zero); non-empty minutes = provisional proposed seconds; invalid rows quarantined individually with line warnings | Extra/missing columns, non-comma delimiters, non-UTF-8 encodings. Untrusted CSV cannot confirm time, set approval, or issue commands. |
+| `activity-csv` | `activity-csv-1.1` | Header `external_id,date,title,project,issue,minutes,notes` with optional `client` column (any position); dates `YYYY-MM-DD` | One evidence/activity per row; empty minutes = unknown (not zero); non-empty minutes = provisional proposed seconds; client/project strings link to profile-owned client/project entities; invalid rows quarantined individually with line warnings; re-imports preserve user corrections on existing activities | Unknown/missing required columns, duplicate columns, non-comma delimiters, non-UTF-8 encodings. Untrusted CSV cannot confirm time, set approval, or issue commands. |
 | `calendar-csv` | `calendar-csv-1.0` | Exact header `external_id,start,end,title,attendance,project`; timestamps with `Z` or `±HH:MM` offset | Confirmed attendance (`attended`, `confirmed`, `yes`) proposes elapsed duration; unconfirmed invitations (`invited`, etc.) produce no time and a warning | All-day events, timezone-less timestamps, recurrence, ICS. |
 | `claude-code` | `claude-jsonl-2.x-tested` | Local directory recursively read for `.jsonl`; lines shaped like `{type:"user"\|"assistant", sessionId, timestamp, message:{role, content}}` with string or `{type:"text", text}` array content | Groups a file into one thread; records human/agent snippets; extracts first issue key; redacts text; incomplete trailing JSONL line ignored with warning; unsupported JSON lines quarantined | Cloud-only chats, transcripts not exported to JSONL, binary/tool blocks, subagent-specific semantics beyond native session IDs, unknown future schema. Exact live Claude Code version was not validated. |
 | `codex` | `codex-jsonl-0.x-tested` | Local directory recursively read for `.jsonl`; `session_meta` with `payload.id` and `response_item` messages with `payload.role` and content items containing `text`; timestamps | Same grouping/partial/quarantine behaviour as Claude reader | Cloud-only chats, non-message event schemas, live version differences. Exact live Codex CLI version was not validated. |
+| `opencode` | `opencode-local-1.0` | OpenCode data directory (`~/.local/share/opencode` or `OPENCODE_DATA_DIR`): `opencode.db` opened read-only with `session_message`/`message` tables, or legacy `storage/message/**/*.json` plus `storage/part/<messageId>/*.json` | Groups user/assistant rows into one redacted thread per session; ignores tool/usage rows; malformed JSON/timestamps quarantined with warnings | Cloud-only chats, unknown future OpenCode schemas, credentials/settings files. Verified against sanitized synthetic fixtures only. |
+| `github-copilot` | `copilot-events-1.0` | `$COPILOT_HOME/session-state` or `~/.copilot/session-state`, `events.jsonl` files recursively | Reads explicit user/assistant message events into one redacted thread per session; ignores usage/unknown events; partial trailing JSONL and malformed lines warned/quarantined | Cloud-only chats, live CLI version differences, usage/credential files. Verified against sanitized synthetic fixtures only. |
+| `pi` | `pi-jsonl-1.0` | Pi sessions directory (`PI_CODING_AGENT_SESSION_DIR`, `PI_CODING_AGENT_DIR/sessions`, or `~/.pi/agent/sessions`), `.jsonl` files recursively | Reads `session` IDs and `message` entries with user/assistant content into one redacted thread per session; partial/malformed lines warned/quarantined | Cloud-only chats, live Pi version differences, usage metadata. Verified against sanitized synthetic fixtures only. |
 | `git` | `git-log-1.0` | Authorized local repository; fixed read-only `git -C <root> log --no-show-signature --format=...` | One evidence item per commit: hash, committer date, subject, issue key if present; status `implemented`; commit does not prove deployment | Diffs, file contents, uncommitted work, submodules, remote metadata, write operations. |
 | Manual | `manual-1.0` | UI “Add offline work manually” or `daydiff add` | Creates a manual source evidence item and activity; optional confirmed seconds with origin `user` | No automatic inference. |
 
 Issue catalog CSV is imported via `--type issue-catalog` / UI Sources; it is stored separately from evidence.
+
+## Provider registry
+
+`src/providers/` defines the agent provider catalog used by onboarding and **Settings → Providers**. Each provider records its id, label, brand icon key, description, candidate local locations, availability-only detection, reader status, and explicit manual-import fallback. Detection only checks path availability (`statSync`) and never reads content. Cloud-only chats are never claimed as accessible.
+
+| Provider | Local candidate locations | Reader status |
+|---|---|---|
+| Claude Code | `~/.claude/projects` (or `CLAUDE_CONFIG_DIR/projects`) | Local adapter `claude-code` |
+| Codex | `~/.codex/sessions` (or `CODEX_HOME/sessions`) | Local adapter `codex` |
+| OpenCode | `~/.local/share/opencode` (or `OPENCODE_DATA_DIR`, `XDG_DATA_HOME/opencode`) | Local adapter `opencode` |
+| GitHub Copilot CLI | `~/.copilot/session-state` (or `COPILOT_HOME/session-state`) | Local adapter `github-copilot` |
+| Pi | `~/.pi/agent/sessions` (or `PI_CODING_AGENT_SESSION_DIR`, `PI_CODING_AGENT_DIR/sessions`) | Local adapter `pi` |
+| T3 Code | `~/.t3/userdata`, `~/.t3/dev` (or `T3CODE_HOME/...`) | Detection only; import via text/Markdown or activity CSV |
+| Cursor | `~/.cursor/projects`, `~/.cursor` (or `CURSOR_DATA_DIR`) | Detection only; import via text/Markdown or activity CSV |
+| Muse | `~/.muse/sessions`, `~/.muse` (or `MUSE_HOME`) | Detection only; import via text/Markdown or activity CSV |
+| Kiro | `~/.kiro/sessions`, `~/.kiro` (or `KIRO_HOME`) | Detection only; import via text/Markdown or activity CSV |
+| Antigravity / Gemini | `~/.gemini`, `~/.antigravity`, macOS `Application Support/Antigravity` | Detection only; import via text/Markdown or activity CSV |
+| Grok | `~/.grok/sessions`, `~/.grok`, `~/.config/grok` (or `GROK_HOME`) | Detection only; import via text/Markdown or activity CSV |
+
+Provider preferences (`enabled`, `consented`, chosen canonical `locator`) persist per profile in `provider_preferences`. Consented provider imports canonicalize the path, authorize only known candidates inside the user home (or paths already inside approved roots), reject symlink escapes, and reuse the idempotent import pipeline. Disabling a provider toggles its existing profile sources without deleting data.
+
+### Review exclusions
+
+Providers stay enabled, while persisted `review_exclusions` rows exclude specific `project`, `client`, `thread` (evidence id or native session id), or `evidence` (evidence id) values from a day's default selection and reports. Pinned exclusions are shown in **Providers → Review exclusions**, are never included by “Select all”, and are filtered server-side from new selections and report generation. Hidden/disabled sources remain pinned as well.
 
 ## Incremental parsing, rotation, recovery
 

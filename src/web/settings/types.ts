@@ -16,6 +16,7 @@ export interface SettingsSectionProps {
   onTimezoneChange: (timezone: string) => Promise<void>;
   onChanged: () => Promise<void>;
   onPurged: () => Promise<void>;
+  onOpenManualImport: () => void;
   onClose: () => void;
   onError: (message: string) => void;
   onToast: (message: string) => void;

@@ -31,6 +31,9 @@ export interface GlobalSettingsPatch {
   providerDefaults?: Record<string, unknown>;
   clientDefaults?: Record<string, unknown>;
 }
+export type WorkMode = 'company_employee' | 'outsourcing' | 'personal';
+export const WORK_ROLES = ['frontend', 'backend', 'fullstack', 'design', 'ops', 'qa', 'management', 'other'] as const;
+export type WorkRole = (typeof WORK_ROLES)[number] | string;
 export type SourceType =
   | 'manual'
   | 'text'
@@ -38,7 +41,106 @@ export type SourceType =
   | 'calendar-csv'
   | 'claude-code'
   | 'codex'
+  | 'opencode'
+  | 'github-copilot'
+  | 'pi'
   | 'git';
+export type ProviderId =
+  | 'claude-code'
+  | 'codex'
+  | 't3-code'
+  | 'opencode'
+  | 'cursor'
+  | 'muse'
+  | 'github-copilot'
+  | 'kiro'
+  | 'antigravity'
+  | 'grok'
+  | 'pi';
+export type ProviderIconKey = ProviderId;
+export type ProviderReaderStatus = 'local-adapter' | 'detection-only';
+export type ReviewExclusionKind = 'project' | 'client' | 'thread' | 'evidence';
+
+export interface ProviderPreference {
+  profileId: string;
+  providerId: ProviderId;
+  enabled: boolean;
+  consented: boolean;
+  locator: string | null;
+  updatedAt: string;
+}
+
+export interface ReviewExclusion {
+  id: string;
+  profileId: string;
+  providerId: ProviderId | null;
+  kind: ReviewExclusionKind;
+  value: string;
+  createdAt: string;
+}
+
+export interface ProviderReaderInfo {
+  status: ProviderReaderStatus;
+  sourceType: SourceType | null;
+  parserVersion: string | null;
+  summary: string;
+  whatWouldBeRead: string;
+  manualImport: string;
+}
+
+export interface ProviderCandidate {
+  id: string;
+  label: string;
+  path: string;
+  kind: 'directory' | 'file' | 'location';
+  available: boolean;
+  authorized: boolean;
+}
+
+export interface ProviderSourceSummary {
+  id: string;
+  enabled: boolean;
+  hidden: boolean;
+  parserVersion: string;
+  coverage: SourceCoverage;
+  lastError: string | null;
+}
+
+export interface ProviderStatus {
+  id: ProviderId;
+  label: string;
+  brandIconKey: ProviderIconKey;
+  description: string;
+  cloudChatsAccessible: false;
+  reader: ProviderReaderInfo;
+  candidates: ProviderCandidate[];
+  available: boolean;
+  enabled: boolean;
+  consented: boolean;
+  locator: string | null;
+  preference: ProviderPreference | null;
+  sources: ProviderSourceSummary[];
+}
+
+export interface ProviderPreview {
+  providerId: ProviderId;
+  detectionOnly: boolean;
+  available: boolean;
+  summary: string;
+  wouldAccess: string[];
+  manualImport: string;
+}
+
+export interface ProviderCatalogResponse {
+  schemaVersion: typeof SCHEMA_VERSION;
+  profileId: string | null;
+  providers: ProviderStatus[];
+}
+
+export interface ProviderImportResult extends ImportResult {
+  providerId: ProviderId;
+  locator: string;
+}
 export type ActivityStatus =
   | 'discussed'
   | 'investigated'
@@ -67,7 +169,32 @@ export interface Profile {
   checkpoint: string | null;
   joinMinutes: number;
   noDiacritics: boolean;
+  workMode: WorkMode;
+  activeClientId: string | null;
+  activeProjectId: string | null;
   createdAt: string;
+}
+
+export interface Client {
+  id: string;
+  profileId: string;
+  name: string;
+  code: string | null;
+  color: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Project {
+  id: string;
+  profileId: string;
+  clientId: string | null;
+  name: string;
+  code: string | null;
+  color: string | null;
+  role: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Source {
@@ -114,6 +241,7 @@ export interface Evidence {
   evidenceType: string;
   title: string;
   project: string | null;
+  client?: string | null;
   issue: string | null;
   metadata: {
     parts?: EvidencePart[];
@@ -136,6 +264,9 @@ export interface Activity {
   originalStatus: ActivityStatus;
   project: string | null;
   client: string | null;
+  clientId?: string | null;
+  projectId?: string | null;
+  role?: string | null;
   issue: string | null;
   confidenceReason: string;
   private: boolean;
@@ -259,10 +390,15 @@ export interface ReviewState {
   sources: Source[];
   threads: Evidence[];
   activities: Activity[];
+  clients: Client[];
+  projects: Project[];
+  filters: { clientId: string | null; projectId: string | null };
   selection: Selection;
   coverage: SourceCoverage[];
   warnings: string[];
   missedItems: Evidence[];
+  exclusions: ReviewExclusion[];
+  excludedEvidenceIds: string[];
   summary: TimeSummary & {
     selectedThreads: number;
     includedActivities: number;

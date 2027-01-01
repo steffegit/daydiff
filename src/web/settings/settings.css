@@ -296,6 +296,17 @@
 .settings-defaults dd { margin: 0; color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
 
 .settings-slot-host { max-width: 780px; }
+.settings-embedded-panel { display: grid; gap: 12px; }
+.settings-embedded-panel > .providers-settings,
+.settings-embedded-panel .providers-settings {
+  padding: 0;
+  overflow: visible;
+}
+.settings-embedded-panel .providers-settings > h3 { font-size: 14px; }
+.settings-embedded-panel .provider-grid { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.settings-work-context { max-width: none; }
+.settings-work-context .work-entity-list li select { max-width: 150px; }
+.settings-dialog .work-mode-field { max-width: 320px; }
 
 .settings-source-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .settings-source-card {

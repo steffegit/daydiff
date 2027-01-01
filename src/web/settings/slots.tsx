@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import type { GlobalSettings, GlobalSettingsPatch, Locale, Profile } from '../../contracts.js';
+import type { GlobalSettings, GlobalSettingsPatch, Locale, Profile, ReviewState } from '../../contracts.js';
 
 export type SettingsSlotId = 'providers' | 'clientsAndProjects';
 
@@ -8,6 +8,9 @@ export interface SettingsSlotProps {
   updateSettings: (patch: GlobalSettingsPatch) => Promise<GlobalSettings>;
   profile: Profile;
   locale: Locale;
+  state: ReviewState;
+  onChanged: () => Promise<void>;
+  onOpenManualImport?: () => void;
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }

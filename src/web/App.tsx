@@ -12,6 +12,7 @@ import { Onboarding } from './Onboarding.js';
 import { OutputPanel } from './OutputPanel.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
 import { ThreadPanel } from './ThreadPanel.js';
+import { WorkContextBar } from './work/WorkContextBar.js';
 import { addCalendarDays, formatDateLabel, formatDuration, formatLocal } from './time.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -255,6 +256,29 @@ function AppWorkspace() {
     await reloadCurrent();
   };
 
+  const changeWorkFilter = async (changes: { clientId: string | null; projectId: string | null }): Promise<void> => {
+    if (!state) return;
+    setBusy(true);
+    try {
+      await api(`/api/profile/${encodeURIComponent(state.profile.id)}`, {
+        method: 'PATCH', body: { activeClientId: changes.clientId, activeProjectId: changes.projectId },
+      });
+      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
+      applyState(next);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('work.error')); }
+    finally { setBusy(false); }
+  };
+
+  const reloadWork = async (): Promise<void> => {
+    if (!state) return;
+    setBusy(true);
+    try {
+      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
+      applyState(next);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('work.error')); }
+    finally { setBusy(false); }
+  };
+
   const changeDate = async (nextDate: string): Promise<void> => {
     if (!state || !DATE_RE.test(nextDate)) return;
     setDate(nextDate);
@@ -417,6 +441,9 @@ function AppWorkspace() {
             </button>
           </div>
         </header>
+
+        <WorkContextBar state={state} busy={busy} onFilterChange={changeWorkFilter}
+          onChanged={reloadWork} onError={setError} onToast={setToast} />
 
         <div className="source-status" role="status" aria-label={t('source.status')}>
           <span className="status-summary">

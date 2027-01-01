@@ -142,7 +142,7 @@ export function SettingsDialog({
 
   const sectionProps: SettingsSectionProps = {
     state, settings, theme, updateSettings, onLocaleChange, onThemeChange, onTimezoneChange,
-    onChanged, onPurged, onClose, onError, onToast,
+    onChanged, onPurged, onOpenManualImport: () => setSection('sources'), onClose, onError, onToast,
   };
 
   const renderSection = () => {

@@ -68,7 +68,7 @@ test('settings dialog opens, navigates with clicks and keyboard, searches, traps
   await page.keyboard.press('ArrowDown');
   await expect(generalNav).not.toHaveAttribute('aria-current', 'page');
   await expect(dialog.getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'page');
-  await expect(dialog.getByRole('heading', { name: 'Providers' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible();
   await page.keyboard.press('End');
   await expect(dialog.getByRole('button', { name: 'Advanced & developer' })).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Home');
@@ -129,12 +129,15 @@ test('section slots render, retention cutoff preference is saved, and advanced s
   const dialog = await openSettings(page);
 
   await dialog.getByRole('button', { name: 'Providers' }).click();
-  await expect(dialog).toContainText('Provider setup');
+  await expect(dialog).toContainText('Agent providers');
+  await expect(dialog).toContainText('Review exclusions');
+  await expect(dialog.locator('.provider-card').first()).toBeVisible();
   await expect(dialog).toContainText('No provider defaults saved yet.');
 
   await dialog.getByRole('button', { name: 'Clients & projects' }).click();
-  await expect(dialog).toContainText('Client and project setup');
+  await expect(dialog).toContainText('How you work');
   await expect(dialog).toContainText('Northwind');
+  await expect(dialog).toContainText('Customer Portal');
   await expect(dialog).toContainText('No client defaults saved yet.');
 
   await dialog.getByRole('button', { name: 'Policy' }).click();
