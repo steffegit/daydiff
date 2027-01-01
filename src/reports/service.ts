@@ -6,6 +6,8 @@ import {
 import type { Repository } from '../index/repository.js';
 import { issueExists } from '../issues/catalog.js';
 import { listAllocationsDetailed, syncAllocations, currencyTotals } from '../allocation/service.js';
+import { activityExcludedByRules, evidenceExcludedByRules } from '../providers/exclusions.js';
+import { providerIdForSourceType } from '../providers/registry.js';
 import { digest } from '../util/id.js';
 import { stringifyCsv } from '../util/csv.js';
 import { localDate } from '../util/time.js';
@@ -81,12 +83,22 @@ function windowLabel(window: { start: string; end: string }, profile: Profile): 
 
 export function selectionActivities(repo: Repository, profile: Profile, selection: Selection): Activity[] {
   const evidenceIds = new Set(selection.evidenceIds);
+  const exclusions = repo.listReviewExclusions(profile.id);
+  const sources = new Map(repo.listSources(profile.id).map((source) => [source.id, source]));
+  const evidenceAllowed = (activity: Activity, evidence: Evidence): boolean => {
+    if (!evidenceIds.has(evidence.id)) return false;
+    const source = sources.get(evidence.sourceId);
+    if (source && (source.hidden || !source.enabled)) return false;
+    const providerId = source ? providerIdForSourceType(source.type) : null;
+    return !evidenceExcludedByRules(evidence, activity, exclusions, providerId);
+  };
   const activities = repo.listActivities(profile.id).filter((activity) =>
-    !activity.excluded && !activity.private && activity.evidence.some((evidence) => evidenceIds.has(evidence.id)));
+    !activity.excluded && !activity.private && !activityExcludedByRules(activity, exclusions)
+    && activity.evidence.some((evidence) => evidenceAllowed(activity, evidence)));
   return activities.map((activity) => ({
     ...activity,
     evidence: activity.evidence
-      .filter((evidence) => evidenceIds.has(evidence.id))
+      .filter((evidence) => evidenceAllowed(activity, evidence))
       .map((evidence): Evidence => {
         const allowed = selection.evidenceParts[evidence.id];
         if (!allowed || !evidence.metadata.parts) return evidence;

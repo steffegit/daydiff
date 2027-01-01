@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import type { ProfileKind } from '../contracts.js';
-import { api } from './api.js';
+import { useEffect, useState } from 'react';
+import type { ProfileKind, ProviderId, ProviderStatus } from '../contracts.js';
+import { api, fetchProviders, setProviderPreferences } from './api.js';
+import { ProviderIcon } from './ProviderIcons.js';
 import { LOCALES, useI18n } from './i18n.js';
 
 interface Props {
@@ -23,21 +24,43 @@ export function Onboarding({ onReady, onError }: Props) {
   const [exclusions, setExclusions] = useState('');
   const [noDiacritics, setNoDiacritics] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [selectedProviders, setSelectedProviders] = useState<Set<ProviderId>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchProviders()
+      .then((result) => { if (!cancelled) setProviders(result.providers); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  const toggleProvider = (providerId: ProviderId): void => {
+    setSelectedProviders((current) => {
+      const next = new Set(current);
+      if (next.has(providerId)) next.delete(providerId); else next.add(providerId);
+      return next;
+    });
+  };
 
   const create = async (): Promise<void> => {
     if (!name.trim() || !id.trim()) { onError(t('error.profileRequired')); return; }
     setBusy(true);
     try {
+      const profileId = id.trim();
       await api('/api/profiles', {
         method: 'POST', body: {
-          id: id.trim(), name: name.trim(), kind, locale, timezone, workingDays,
+          id: profileId, name: name.trim(), kind, locale, timezone, workingDays,
           holidays: holidays.split(',').map((value) => value.trim()).filter(Boolean),
           clientBoundary: clientBoundary.trim() || null,
           authorizedRoots: root.trim() ? [root.trim()] : [],
           exclusions: exclusions.split(',').map((value) => value.trim()).filter(Boolean), noDiacritics,
         },
       });
-      await onReady(id.trim());
+      if (selectedProviders.size > 0) {
+        await setProviderPreferences(profileId, [...selectedProviders].map((providerId) => ({ providerId, enabled: true })));
+      }
+      await onReady(profileId);
     } catch (error) { onError(error instanceof Error ? error.message : t('error.profileCreate')); }
     finally { setBusy(false); }
   };
@@ -127,6 +150,38 @@ export function Onboarding({ onReady, onError }: Props) {
                 <input value={timezone} onChange={(event) => setTimezone(event.target.value)} />
               </label>
             </div>
+
+            <fieldset className="onboarding-providers">
+              <legend>{t('onboarding.providersTitle')}</legend>
+              <p className="micro-copy">{t('onboarding.providersNote')}</p>
+              <div className="provider-picker-grid">
+                {providers.map((provider) => {
+                  const active = selectedProviders.has(provider.id);
+                  return (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      className={`provider-picker-card ${active ? 'is-active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => toggleProvider(provider.id)}
+                    >
+                      <span className={`provider-icon provider-icon-${provider.brandIconKey}`}>
+                        <ProviderIcon providerId={provider.brandIconKey} size={20} />
+                      </span>
+                      <span className="provider-picker-copy">
+                        <strong>{provider.label}</strong>
+                        <span className="micro-copy">
+                          {provider.reader.status === 'detection-only' ? t('providers.detectionOnly') : t('providers.localReader')}
+                          {' · '}
+                          {provider.available ? t('providers.available') : t('providers.notFound')}
+                        </span>
+                      </span>
+                      <span className="provider-picker-check" aria-hidden="true">{active ? '✓' : ''}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
 
             <details className="onboarding-advanced">
               <summary>{t('onboarding.defaults')}</summary>
