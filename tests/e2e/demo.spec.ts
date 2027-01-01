@@ -2,6 +2,16 @@ import { expect, test } from '@playwright/test';
 
 const ROUTE = '/?token=e2e-token&profile=work&demo=1';
 
+async function openOutput(page: import('@playwright/test').Page): Promise<void> {
+  await page.locator('.side-nav').getByRole('button', { name: /^Output/ }).click();
+  await expect(page.locator('.output-panel')).toBeVisible();
+}
+
+async function openReview(page: import('@playwright/test').Page): Promise<void> {
+  await page.locator('.side-nav').getByRole('button', { name: /^Review/ }).click();
+  await expect(page.locator('.activities-panel')).toBeVisible();
+}
+
 test('synthetic demo review journey: select, edit, localize, draft, split allocation, persist', async ({ page }) => {
   const externalRequests: string[] = [];
   page.on('request', (request) => {
@@ -47,6 +57,7 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
 
   // Daily preview in English.
+  await openOutput(page);
   await page.getByRole('button', { name: 'Generate preview' }).click();
   const preview = page.locator('.report-preview');
   await expect(preview).toContainText('Drafted customer portal validation rules and field checks');
@@ -65,6 +76,7 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
 
   // Jira drafts: local only, two drafts, 135 minutes, same issue keys and no network.
   await page.locator('.language-toggle').getByRole('button', { name: 'EN' }).click();
+  await openOutput(page);
   await page.getByRole('tab', { name: 'Jira worklog drafts' }).click();
   await page.getByRole('button', { name: 'Generate preview' }).click();
   await expect(preview).toContainText('"sent": false');
@@ -118,12 +130,14 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
 
   // Close and reopen: edited title, saved draft, evidence links and unresolved item persist.
   await page.reload();
+  await openOutput(page);
+  await expect(page.locator('.preview-meta')).toContainText('Saved locally');
+  await expect(page.locator('.report-preview')).toContainText('Drafted customer portal validation rules and field checks');
+  await openReview(page);
   await expect(page.locator('.activity-card')).toHaveCount(3);
   await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
   await expect(page.locator('.activity-card').filter({ hasText: 'Waiting for sample data.' })).toHaveCount(1);
   await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' }).locator('.evidence-chip')).toHaveCount(2);
-  await expect(page.locator('.preview-meta')).toContainText('Saved locally');
-  await expect(page.locator('.report-preview')).toContainText('Drafted customer portal validation rules and field checks');
   await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'docs/screenshots/review-desktop.png', fullPage: true });
@@ -182,6 +196,7 @@ test('removing the project policy from the UI unclassifies all time without chan
   await expect(page.locator('.toast')).toContainText('Policy removed');
   await expect(page.locator('.policy-status')).toContainText('No policy configured');
   await page.getByRole('button', { name: 'Close' }).click();
+  await openOutput(page);
   await page.getByRole('tab', { name: 'Finance allocation' }).click();
   await page.getByRole('button', { name: 'Generate preview' }).click();
   const preview = page.locator('.report-preview');
@@ -210,13 +225,35 @@ test('SQLite storage panel reports footprint and runs optimize/vacuum maintenanc
   await dialog.getByRole('button', { name: 'Close' }).click();
 });
 
-test('mobile layout stacks the three review steps and remains usable', async ({ page }) => {
+test('mobile layout keeps review and output usable without horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
   await expect(page.locator('.threads-panel')).toBeVisible();
   await expect(page.locator('.activities-panel')).toBeVisible();
-  await expect(page.locator('.output-panel')).toBeVisible();
+  await expect(page.locator('.output-panel')).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'docs/screenshots/review-mobile.png', fullPage: true });
+
+  await openOutput(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Sources & policy' }).click();
+  const dialog = page.getByRole('dialog');
+  for (const name of ['Sources', 'Policy register', 'Jira delivery', 'Retention & recovery']) {
+    await expect(dialog.getByRole('tab', { name })).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
+test('dark mode is the default and the theme toggle persists', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
