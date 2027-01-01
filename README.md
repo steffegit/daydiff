@@ -57,6 +57,8 @@ Open the printed loopback URL (it contains a per-session token). The demo seeds 
 
 Reset only the synthetic demo by stopping the server and removing `.daydiff/demo.sqlite`. Re-running the demo without resetting preserves edits, and re-imports create zero duplicates.
 
+Normal CLI, desktop, and MCP commands use one per-computer database at `~/.daydiff/daydiff.sqlite` (created with owner-only permissions). The demo stays isolated at `.daydiff/demo.sqlite`. Override the normal path explicitly with `--db` or `DAYDIFF_DB`; if an older `.daydiff/daydiff.sqlite` exists in the current directory and the canonical database does not, Daydiff safely migrates it and preserves the original file as a backup.
+
 ### Worked demo result
 
 | Work | Confirmed | Issue | Cost center | Suggestion | Cost |
@@ -78,7 +80,7 @@ Removing the synthetic policy `DEMO-1` leaves confirmed time unchanged and moves
 | **Review UI** | React loopback UI with full English/Romanian internationalization and a persisted language dropdown: date bar, profile switcher, source status, thread picker with snippets/partial selection, pinned exclusions, edit, evidence/excerpt split, merge, undo, duration confirmation, manual additions, allocation line split, policy editor, retention/storage controls, saved drafts and mobile layout. |
 | **Time & allocation** | Provisional 10-minute human-interaction heuristic, agent runtime excluded, overlap union with unresolved bucket, duration-only flag, independent billability, versioned policy register, exact split reconciliation, decimal costs, missing-rate handling and separate currency totals. |
 | **Outputs** | Daily, weekly, shift handover, client update, Jira local drafts and finance allocation review; Markdown/JSON/CSV; English/Romanian with optional no-diacritics; spreadsheet formula neutralization; optional Excel BOM. |
-| **MCP** | Official TypeScript SDK; stdio + bearer-protected Streamable HTTP; 13 safe tools; profile restriction; no raw transcript tool and no approval tool. |
+| **MCP** | Official TypeScript SDK; zero-config local stdio (no token, DB path, or single-profile selection needed) + auto-token Streamable HTTP; host config helper; 13 safe tools; no raw transcript tool and no approval tool. |
 | **Jira** | REST v3 identity/site/time-tracking/permission verification, issue and worklog lookup, ADF comments, remaining-estimate preservation, journaled drafts, explicit human approval, duplicate blocking, timeout→UNKNOWN→reconcile, corrections. |
 | **Desktop & CI** | Unsigned macOS DMG/ZIP (arm64 + x64), Windows NSIS/ZIP, Linux AppImage/deb/rpm/tar.gz (x64 + arm64), Flatpak bundle, BSD portable tarball; GitHub Actions matrix and release checksums. |
 | **SQLite** | WAL + `synchronous=NORMAL`, `PRAGMA optimize`, sort-aligned indexes, bounded/truncated WAL, incremental auto-vacuum, storage stats, `compact`/`vacuum`, capped agent snippets. |
@@ -86,45 +88,66 @@ Removing the synthetic policy `DEMO-1` leaves confirmed time unchanged and moves
 
 ## MCP for agents
 
-Agents can use Daydiff without opening the UI.
+Agents can use Daydiff locally with zero configuration. Daydiff uses one per-computer SQLite database at `~/.daydiff/daydiff.sqlite` (owner-only permissions), shared by the CLI, desktop app, and MCP. Local stdio needs **no token, no database path, and no profile** when that database has one profile — Daydiff selects it automatically.
 
 **Stdio (local agent host):**
 
 ```bash
 npm run build
-node dist/node/cli/main.js mcp --db .daydiff/demo.sqlite --profile work
+node dist/node/cli/main.js mcp
+# or after linking the package / installing the CLI:
+daydiff mcp
 ```
 
-Generic host config:
+Generic host config — also the shape used by Claude Code/Desktop, T3 Code, and `mcpServers` JSON hosts:
+
+```json
+{
+  "mcpServers": {
+    "daydiff": {
+      "command": "daydiff",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+For a built checkout without installing the binary, use the absolute built path (still no `--db`, `--profile`, token, or environment exports):
 
 ```json
 {
   "mcpServers": {
     "daydiff": {
       "command": "node",
-      "args": [
-        "/absolute/path/to/daydiff/dist/node/cli/main.js",
-        "mcp",
-        "--db", "/absolute/path/to/daydiff/.daydiff/demo.sqlite",
-        "--profile", "work"
-      ]
+      "args": ["/absolute/path/to/daydiff/dist/node/cli/main.js", "mcp"]
     }
   }
 }
 ```
 
+Generate host config automatically instead of hand-editing:
+
+```bash
+daydiff mcp config --host claude-code      # generic | claude-code | claude-desktop | codex | opencode | t3-code
+daydiff mcp config --host codex --built    # node + dist/node/cli/main.js
+daydiff mcp config --host opencode --out opencode.json
+daydiff mcp --help
+```
+
+If the canonical database has **zero profiles**, MCP tools return a helpful setup message (`daydiff init --profile work --timezone Europe/Bucharest` or `daydiff demo --no-serve`). With **multiple profiles**, pass `profileId` in tool calls or start with `--profile <id>`. Explicit `--db`/`DAYDIFF_DB` overrides still work, and the synthetic demo remains isolated at `.daydiff/demo.sqlite`.
+
 **Streamable HTTP (local or authenticated tunnel):**
 
 ```bash
-export DAYDIFF_MCP_TOKEN="$(openssl rand -base64 32)"
-node dist/node/cli/main.js mcp-http --profile work --port 3333
+node dist/node/cli/main.js mcp-http --port 3333
 # endpoint: http://127.0.0.1:3333/mcp
+# token:    auto-generated and printed to stderr with the endpoint
 # header:   Authorization: Bearer <token>
 ```
 
-Tools cover profiles, sources, reviewed work with revision-bound `selectionId`s, deterministic reports, Jira status/lookup/worklogs, draft preparation, preflight, guarded submission, reconciliation and correction drafts. MCP deliberately has **no approval, import, delete, purge, finalize or raw-transcript tool**. `daydiff_jira_submit_approved` only sends a delivery a human already approved in the local UI or CLI.
+No manual token export is required. Pass `--token` or `DAYDIFF_MCP_TOKEN` only when you want to reuse a token across restarts. Streamable HTTP binds loopback only and requires bearer auth on every `/mcp` request. For cloud agents, keep Daydiff on your machine and expose only `/mcp` through an authenticated HTTPS tunnel/reverse proxy with `--allowed-host <public-hostname>`. **There is no hosted Daydiff server; everything stays local.**
 
-For cloud agents, keep Daydiff on your machine and expose only `/mcp` through an authenticated HTTPS tunnel/reverse proxy with `--allowed-host <public-hostname>`. The bearer token still applies. This is not a hosted multi-tenant service.
+Tools cover profiles, sources, reviewed work with revision-bound `selectionId`s, deterministic reports, Jira status/lookup/worklogs, draft preparation, preflight, guarded submission, reconciliation and correction drafts. MCP deliberately has **no approval, import, delete, purge, finalize or raw-transcript tool**. `daydiff_jira_submit_approved` only sends a delivery a human already approved in the local UI or CLI.
 
 Full guide: [docs/mcp.md](docs/mcp.md).
 
@@ -294,7 +317,7 @@ Design records: [docs/decisions.md](docs/decisions.md).
 ## Privacy and security
 
 - Review UI binds **127.0.0.1 only**, requires a per-session token and rejects foreign origins; CSP and security headers are set.
-- MCP HTTP requires a bearer token and Host/Origin checks; loopback by default, `--allowed-host` for authenticated tunnels.
+- MCP stdio is local-only and needs no token; MCP HTTP auto-generates a bearer token when omitted and enforces Host/Origin checks; loopback by default, `--allowed-host` for authenticated tunnels.
 - Paths are canonicalized and restricted to approved roots; symlink escapes are rejected.
 - Evidence excerpts are redacted before indexing; raw transcripts are not duplicated into SQLite or exports.
 - Profiles are isolated in every query, selection, report and delivery.
@@ -342,7 +365,7 @@ See [docs/licensing.md](docs/licensing.md) for the model, contribution terms and
 ```bash
 npm ci
 npm run typecheck
-npm test              # 63 tests across 10 files
+npm test              # 73 tests across 11 files
 npm run test:e2e      # 5 Playwright tests, refreshes screenshots
 npm run test:docker   # actual Docker Jira mock smoke
 npm run build
