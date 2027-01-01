@@ -81,31 +81,36 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
     <section className="panel threads-panel" aria-labelledby="threads-heading">
       <div className="panel-heading">
         <div>
-          <p className="step-label">Step 1 · Sources</p>
-          <h2 id="threads-heading">Choose evidence</h2>
+          <p className="step-label">Sources</p>
+          <h2 id="threads-heading">Evidence</h2>
         </div>
         <span className="count-chip" aria-label={`${selectedIds.size} selected`}>{selectedIds.size} selected</span>
       </div>
-      <div className="filter-row">
-        <label className="visually-hidden" htmlFor="thread-search">Filter threads</label>
-        <input id="thread-search" type="search" placeholder="Filter by title, project or issue" value={filter} onChange={(event) => setFilter(event.target.value)} />
-        <label className="visually-hidden" htmlFor="source-filter">Source type</label>
-        <select id="source-filter" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}>
-          <option value="all">All sources</option>
-          {sourceTypes.map((type) => <option key={type} value={type}>{SOURCE_LABEL[type] ?? type}</option>)}
-        </select>
+      <div className="evidence-toolbar">
+        <div className="filter-row">
+          <label className="visually-hidden" htmlFor="thread-search">Search evidence</label>
+          <input id="thread-search" className="search-input" type="search" placeholder="Search evidence" value={filter} onChange={(event) => setFilter(event.target.value)} />
+          <label className="visually-hidden" htmlFor="source-filter">Source type</label>
+          <select id="source-filter" className="source-filter" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}>
+            <option value="all">All sources</option>
+            {sourceTypes.map((type) => <option key={type} value={type}>{SOURCE_LABEL[type] ?? type}</option>)}
+          </select>
+        </div>
+        <div className="select-actions">
+          <button type="button" className="text-button" disabled={busy || selectable.length === 0}
+            onClick={() => selectable.forEach((evidence) => { if (!selectedIds.has(evidence.id)) onToggle(evidence.id, true); })}>
+            Select all in filter ({selectable.length})
+          </button>
+          <button type="button" className="text-button" disabled={busy || selectedIds.size === 0} onClick={() => {
+            [...selectedIds].forEach((id) => onToggle(id, false));
+          }}>Clear selection</button>
+        </div>
+        <details className="helper-note">
+          <summary>Keyboard &amp; exclusions</summary>
+          <p className="micro-copy">Use ↑ and ↓ to move between threads. Pinned exclusions are never selected by “Select all”.</p>
+        </details>
       </div>
-      <div className="select-actions">
-        <button type="button" className="text-button" disabled={busy || selectable.length === 0}
-          onClick={() => selectable.forEach((evidence) => { if (!selectedIds.has(evidence.id)) onToggle(evidence.id, true); })}>
-          Select all in filter ({selectable.length})
-        </button>
-        <button type="button" className="text-button" disabled={busy || selectedIds.size === 0} onClick={() => {
-          [...selectedIds].forEach((id) => onToggle(id, false));
-        }}>Clear selection</button>
-      </div>
-      <p className="micro-copy">Use ↑ and ↓ to move between threads. Pinned exclusions are never selected by “Select all”.</p>
-      <div className="thread-list" ref={listRef} onKeyDown={onKeyDown} tabIndex={-1}>
+      <div className="thread-list" role="region" aria-label="Evidence list" ref={listRef} onKeyDown={onKeyDown} tabIndex={-1}>
         {visible.length === 0 && (
           <div className="empty-state">
             <strong>No evidence in this window.</strong>
@@ -121,7 +126,7 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
           const allowedParts = selectedParts[evidence.id];
           const inspectState = inspected[evidence.id];
           return (
-            <article key={evidence.id} data-thread tabIndex={0} className={`thread-card ${checked ? 'is-selected' : ''} ${pinned ? 'is-pinned' : ''}`}
+            <article key={evidence.id} data-thread tabIndex={0} className={`thread-card thread-card-flat ${checked ? 'is-selected' : ''} ${pinned ? 'is-pinned' : ''}`}
               onKeyDown={(event) => {
                 if (event.key === ' ' && event.target === event.currentTarget && !pinned) {
                   event.preventDefault();
@@ -130,7 +135,7 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
               }}>
               <div className="thread-topline">
                 <label className="check-label">
-                  <input type="checkbox" checked={checked} disabled={pinned || busy}
+                  <input type="checkbox" aria-label={`Select ${evidence.title}`} checked={checked} disabled={pinned || busy}
                     onChange={(event) => onToggle(evidence.id, event.target.checked)} />
                   <span className="source-badge">{SOURCE_LABEL[source?.type ?? ''] ?? source?.type ?? 'Source'}</span>
                 </label>
@@ -145,11 +150,16 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
                 {source?.hidden && <span className="pinned-label">Hidden source</span>}
               </div>
               <div className="thread-actions">
-                <button type="button" className="text-button" onClick={() => toggleExpanded(evidence.id)} aria-expanded={isOpen}>
+                <button type="button" className="text-button thread-inspect" onClick={() => toggleExpanded(evidence.id)} aria-expanded={isOpen}>
                   {isOpen ? 'Hide evidence' : `Inspect ${parts.length || 1} snippet${parts.length === 1 ? '' : 's'}`}
                 </button>
-                <button type="button" className="text-button" onClick={() => { void inspect(evidence.id); }}>Check source</button>
-                <button type="button" className="text-button danger" disabled={busy} onClick={() => onDelete(evidence.id)}>Delete</button>
+                <details className="thread-more">
+                  <summary>More</summary>
+                  <div className="thread-more-actions">
+                    <button type="button" className="text-button" onClick={() => { void inspect(evidence.id); }}>Check source</button>
+                    <button type="button" className="text-button danger" disabled={busy} onClick={() => onDelete(evidence.id)}>Delete</button>
+                  </div>
+                </details>
               </div>
               {isOpen && (
                 <div className="evidence-detail">

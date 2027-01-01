@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import './styles.css';
 
+const savedTheme = window.localStorage.getItem('daydiff.theme');
+document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
+
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('Root element is missing');
 createRoot(rootElement).render(

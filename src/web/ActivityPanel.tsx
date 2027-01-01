@@ -20,7 +20,7 @@ function DayTape({ state, selectedIds }: { state: ReviewState; selectedIds: Set<
   const included = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selectedIds.has(evidence.id)));
   const entries = included.flatMap((activity) => activity.timeEntries.filter((entry) => (entry.confirmedSeconds ?? 0) > 0).map((entry) => ({ activity, entry })));
   const total = entries.reduce((sum, item) => sum + (item.entry.confirmedSeconds ?? 0), 0);
-  const palette = ['#0e7567', '#b86a1d', '#315c7c', '#7a4e8a', '#5a6b3b'];
+  const palette = ['#6e8fff', '#49b6a5', '#d3a15f', '#a78bfa', '#7f8ea3'];
   return (
     <div className="day-tape-wrap">
       <div className="tape-heading">
@@ -152,31 +152,40 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
           <span className={`status-dot status-${activity.status}`} aria-hidden="true" />
           <h3>{activity.title}</h3>
         </div>
-        <div className="activity-badges">
-          <span className={`status-badge status-${activity.status}`}>{activity.status}</span>
-          {activity.issue ? <span className="issue-chip">{activity.issue}</span> : <span className="unmatched-chip">No ticket · unmatched</span>}
-          {activity.project && <span className="project-chip">{activity.project}</span>}
-          {activity.private && <span className="pinned-label">Private</span>}
+        <div className="activity-meta">
+          <div className="activity-badges">
+            <span className={`status-badge status-${activity.status}`}>{activity.status}</span>
+            {activity.issue ? <span className="issue-chip">{activity.issue}</span> : <span className="unmatched-chip">No ticket · unmatched</span>}
+            {activity.project && <span className="project-chip">{activity.project}</span>}
+            {activity.private && <span className="pinned-label">Private</span>}
+          </div>
+          <span className="revision">rev {activity.revision}</span>
         </div>
       </header>
 
-      <p className="confidence-line"><strong>Why grouped:</strong> {activity.confidenceReason} <span className="revision">rev {activity.revision}</span></p>
+      <p className="confidence-line"><strong>Why grouped:</strong> {activity.confidenceReason}</p>
 
-      {activity.context && <p className="context-line"><strong>Context:</strong> {activity.context}</p>}
-      {activity.blocker && <p className="blocker-line"><strong>Blocker:</strong> {activity.blocker}</p>}
+      {(activity.context || activity.blocker) && (
+        <div className="activity-notes">
+          {activity.context && <p className="context-line"><strong>Context:</strong> {activity.context}</p>}
+          {activity.blocker && <p className="blocker-line"><strong>Blocker:</strong> {activity.blocker}</p>}
+        </div>
+      )}
 
-      <div className="evidence-chips">
-        {evidenceParts.length === 0 && <span className="micro-copy">No evidence linked.</span>}
-        {evidenceParts.map((evidence) => (
-          <details key={evidence.id} className="evidence-chip">
-            <summary>{evidence.title} <span>{evidence.issue ?? 'no issue'}</span></summary>
-            <p>{evidence.excerpt}</p>
-            <code>{evidence.id} · {evidence.locator}</code>
-          </details>
-        ))}
+      <div className="activity-section evidence-section">
+        <div className="evidence-chips">
+          {evidenceParts.length === 0 && <span className="micro-copy">No evidence linked.</span>}
+          {evidenceParts.map((evidence) => (
+            <details key={evidence.id} className="evidence-chip">
+              <summary>{evidence.title} <span>{evidence.issue ?? 'no issue'}</span></summary>
+              <p>{evidence.excerpt}</p>
+              <code>{evidence.id} · {evidence.locator}</code>
+            </details>
+          ))}
+        </div>
       </div>
 
-      <div className="time-block">
+      <div className="activity-section time-block">
         <div className="time-totals">
           <div><span className="label">Confirmed</span><strong>{formatDuration(confirmedTotal)}</strong></div>
           <div><span className="label">Proposed only</span><strong>{proposedTotal > 0 ? formatDuration(proposedTotal) : 'none'}</strong></div>
@@ -185,47 +194,53 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
           )}
         </div>
         {entries.length > 0 && (
-          <ul className="time-entry-list">
-            {entries.map((entry) => (
-              <li key={entry.id}>
-                <span>{entry.workDate} · {entry.origin}</span>
-                <span>proposed {formatDuration(entry.proposedSeconds)} · confirmed {entry.confirmedSeconds === null ? 'not confirmed' : formatDuration(entry.confirmedSeconds)}</span>
-                <span className={`bill-${entry.billability.toLowerCase()}`}>{entry.billability}</span>
-                {entry.startAt && <span>{formatLocal(entry.startAt, profile.timezone)}</span>}
-                {entry.overlapState !== 'NONE' && <span className="warn-text">{entry.overlapState === 'UNRESOLVED' ? 'overlap unresolved' : 'duration-only, overlap unknown'}</span>}
-              </li>
-            ))}
-          </ul>
+          <details className="time-entries">
+            <summary>Time entries · {entries.length}</summary>
+            <ul className="time-entry-list">
+              {entries.map((entry) => (
+                <li key={entry.id}>
+                  <span>{entry.workDate} · {entry.origin}</span>
+                  <span>proposed {formatDuration(entry.proposedSeconds)} · confirmed {entry.confirmedSeconds === null ? 'not confirmed' : formatDuration(entry.confirmedSeconds)}</span>
+                  <span className={`bill-${entry.billability.toLowerCase()}`}>{entry.billability}</span>
+                  {entry.startAt && <span>{formatLocal(entry.startAt, profile.timezone)}</span>}
+                  {entry.overlapState !== 'NONE' && <span className="warn-text">{entry.overlapState === 'UNRESOLVED' ? 'overlap unresolved' : 'duration-only, overlap unknown'}</span>}
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
-        <form className="time-form" onSubmit={(event) => { event.preventDefault(); void confirmTime(); }}>
-          <div className="field-row">
-            {entries.length > 1 && (
-              <label>Time entry
-                <select value={entryId} onChange={(event) => setEntryId(event.target.value)}>
-                  {entries.map((entry, index) => <option key={entry.id} value={entry.id}>Entry {index + 1} · {entry.workDate} · {entry.origin}</option>)}
+        <details className="time-editor">
+          <summary>Confirm or adjust time</summary>
+          <form className="time-form" onSubmit={(event) => { event.preventDefault(); void confirmTime(); }}>
+            <div className="field-row">
+              {entries.length > 1 && (
+                <label>Time entry
+                  <select value={entryId} onChange={(event) => setEntryId(event.target.value)}>
+                    {entries.map((entry, index) => <option key={entry.id} value={entry.id}>Entry {index + 1} · {entry.workDate} · {entry.origin}</option>)}
+                  </select>
+                </label>
+              )}
+              <label>Actual minutes
+                <input aria-label="Actual minutes" type="number" min="0" step="0.5" value={minutes} placeholder="e.g. 45" onChange={(event) => setMinutes(event.target.value)} />
+              </label>
+              <label>Work date
+                <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
+              </label>
+              <label>Start (optional)
+                <input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
+              </label>
+              <label>Billability
+                <select value={billability} onChange={(event) => setBillability(event.target.value as Billability)}>
+                  {BILLABILITY.map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>
               </label>
-            )}
-            <label>Actual minutes
-              <input aria-label="Actual minutes" type="number" min="0" step="0.5" value={minutes} placeholder="e.g. 45" onChange={(event) => setMinutes(event.target.value)} />
-            </label>
-            <label>Work date
-              <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
-            </label>
-            <label>Start (optional)
-              <input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
-            </label>
-            <label>Billability
-              <select value={billability} onChange={(event) => setBillability(event.target.value as Billability)}>
-                {BILLABILITY.map((value) => <option key={value} value={value}>{value}</option>)}
-              </select>
-            </label>
-          </div>
-          <button type="submit" className="secondary-button" disabled={localBusy || busy}>Confirm actual time</button>
-        </form>
+            </div>
+            <button type="submit" className="secondary-button" disabled={localBusy || busy}>Confirm actual time</button>
+          </form>
+        </details>
       </div>
 
-      <div className="card-actions">
+      <div className="card-actions activity-actions">
         <button type="button" className="text-button" onClick={() => setEditing((value) => !value)} aria-expanded={editing}>
           {editing ? 'Close editor' : 'Edit title, outcome & details'}
         </button>
@@ -391,18 +406,18 @@ export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onErr
     <section className="panel activities-panel" aria-labelledby="activities-heading">
       <div className="panel-heading">
         <div>
-          <p className="step-label">Step 2 · Review</p>
-          <h2 id="activities-heading">Reviewed activities</h2>
+          <p className="step-label">Review</p>
+          <h2 id="activities-heading">Day review</h2>
         </div>
         <span className="count-chip">{included.length} included</span>
       </div>
       <DayTape state={state} selectedIds={selectedIds} />
-      <dl className="summary-strip">
-        <div><dt>Selected items</dt><dd>{summary.selectedThreads}</dd></div>
-        <div><dt>Confirmed time</dt><dd>{formatDuration(summary.confirmedSeconds)}</dd></div>
-        <div className={summary.unresolvedOverlapSeconds > 0 ? 'has-warning' : ''}><dt>Overlaps</dt><dd>{formatDuration(summary.unresolvedOverlapSeconds)}</dd></div>
-        <div className={summary.unmatchedIssues > 0 ? 'has-warning' : ''}><dt>Unmatched</dt><dd>{summary.unmatchedIssues}</dd></div>
-        <div><dt>Missing evidence</dt><dd>{summary.missingEvidence}</dd></div>
+      <dl className="summary-strip summary-strip-flat">
+        <div className="summary-metric"><dt>Selected items</dt><dd>{summary.selectedThreads}</dd></div>
+        <div className="summary-metric"><dt>Confirmed time</dt><dd>{formatDuration(summary.confirmedSeconds)}</dd></div>
+        <div className={`summary-metric${summary.unresolvedOverlapSeconds > 0 ? ' has-warning' : ''}`}><dt>Overlaps</dt><dd>{formatDuration(summary.unresolvedOverlapSeconds)}</dd></div>
+        <div className={`summary-metric${summary.unmatchedIssues > 0 ? ' has-warning' : ''}`}><dt>Unmatched</dt><dd>{summary.unmatchedIssues}</dd></div>
+        <div className="summary-metric"><dt>Missing evidence</dt><dd>{summary.missingEvidence}</dd></div>
       </dl>
       {state.warnings.length > 0 && (
         <div className="warning-stack" role="status">

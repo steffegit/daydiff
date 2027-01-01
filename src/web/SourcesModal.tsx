@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JiraConnectionStatus, JiraDelivery, JiraPreflight, PolicyDocument, ReviewState, SourceType } from '../contracts.js';
 import type { StorageStats } from '../db/storage.js';
 import { api } from './api.js';
@@ -30,8 +30,20 @@ const TEMPLATE_POLICY: PolicyDocument = {
   rules: [{ project: 'Project name', phase: 'Phase', activityPattern: 'pattern', from: '2027-01-01', to: '2027-12-31', suggestion: 'OPEX_CANDIDATE', rationale: 'Why the dated register supports this review candidate' }],
 };
 
+const TAB_ORDER = ['sources', 'policy', 'jira', 'data'] as const;
+type TabKey = (typeof TAB_ORDER)[number];
+
+const TAB_LABELS: Record<TabKey, string> = {
+  sources: 'Sources',
+  policy: 'Policy register',
+  jira: 'Jira delivery',
+  data: 'Retention & recovery',
+};
+
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onToast }: Props) {
-  const [tab, setTab] = useState<'sources' | 'policy' | 'jira' | 'data'>('sources');
+  const [tab, setTab] = useState<TabKey>('sources');
   const [jiraStatus, setJiraStatus] = useState<JiraConnectionStatus | null>(null);
   const [jiraDeliveries, setJiraDeliveries] = useState<JiraDelivery[]>([]);
   const [jiraPreflights, setJiraPreflights] = useState<Record<string, JiraPreflight>>({});
@@ -48,6 +60,9 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
   const [before, setBefore] = useState('2026-01-01T00:00:00.000Z');
   const [purgeConfirm, setPurgeConfirm] = useState(false);
   const [candidates, setCandidates] = useState<Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }>>([]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     void api<{ policy: PolicyDocument | null }>(`/api/policy?profileId=${encodeURIComponent(state.profile.id)}`)
@@ -58,6 +73,52 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
     void api<{ candidates: typeof candidates }>(`/api/discover?profileId=${encodeURIComponent(state.profile.id)}`)
       .then((result) => setCandidates(result.candidates)).catch(() => undefined);
   }, [state.profile.id]);
+
+  useEffect(() => {
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+    return () => {
+      restoreFocusRef.current?.focus();
+      restoreFocusRef.current = null;
+    };
+  }, []);
+
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+    if (focusable.length === 0) return;
+    const first = focusable[0]!;
+    const last = focusable[focusable.length - 1]!;
+    const active = document.activeElement;
+    const inside = active instanceof Node && dialog.contains(active);
+    if (event.shiftKey) {
+      if (!inside || active === first) { event.preventDefault(); last.focus(); }
+    } else if (!inside || active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const count = TAB_ORDER.length;
+    let next: number | null = null;
+    if (event.key === 'ArrowLeft') next = (index + count - 1) % count;
+    else if (event.key === 'ArrowRight') next = (index + 1) % count;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = count - 1;
+    if (next === null) return;
+    const nextTab = TAB_ORDER[next]!;
+    event.preventDefault();
+    setTab(nextTab);
+    tabRefs.current[next]?.focus();
+  };
 
   const loadJira = async (): Promise<void> => {
     try {
@@ -154,18 +215,27 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="sources-title">
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="sources-title" tabIndex={-1} ref={dialogRef} onKeyDown={handleDialogKeyDown}>
         <header className="modal-head">
           <div>
-            <p className="step-label">Local data controls</p>
-            <h2 id="sources-title">Sources, policy & retention</h2>
+            <p className="step-label modal-eyebrow">Workspace settings</p>
+            <h2 id="sources-title">Sources &amp; policy</h2>
           </div>
-          <button type="button" className="text-button" onClick={onClose}>Close</button>
+          <button type="button" className="icon-button modal-close" aria-label="Close" onClick={onClose}>Close</button>
         </header>
-        <div className="modal-tabs" role="tablist">
-          {(['sources', 'policy', 'jira', 'data'] as const).map((value) => (
-            <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? 'is-active' : ''} onClick={() => setTab(value)}>
-              {value === 'sources' ? 'Sources' : value === 'policy' ? 'Policy register' : value === 'jira' ? 'Jira delivery' : 'Retention & recovery'}
+        <div className="modal-tabs" role="tablist" aria-label="Sources and policy sections">
+          {TAB_ORDER.map((value, index) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              className={tab === value ? 'is-active' : ''}
+              ref={(node) => { tabRefs.current[index] = node; }}
+              onClick={() => setTab(value)}
+              onKeyDown={(event) => handleTabKeyDown(event, index)}
+            >
+              {TAB_LABELS[value]}
             </button>
           ))}
         </div>
@@ -234,7 +304,7 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
         {tab === 'policy' && (
           <div className="modal-body">
             <h3>Versioned policy register</h3>
-            <p className="micro-copy">No policy ships as a real default. Without one, every confirmed entry stays UNCLASSIFIED. Budget category, suggested treatment and approved treatment are separate fields; Release A never fills approved treatment.</p>
+            <p className="micro-copy">No default policy ships. Without one, confirmed entries stay UNCLASSIFIED. Suggested and approved treatment remain separate fields; Release A never fills approved treatment.</p>
             <div className="policy-status">
               <span>{policyVersion ? `Active policy: ${policyVersion}` : 'No policy configured'}</span>
               {policyVersion && <button type="button" className="text-button danger" disabled={busy} onClick={() => { void removePolicy(); }}>Remove policy</button>}
@@ -256,7 +326,7 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
         {tab === 'jira' && (
           <div className="modal-body">
             <h3>Jira Cloud worklog delivery</h3>
-            <p className="micro-copy">Release B connected integration. Credentials are read only from <code>JIRA_BASE_URL</code>, <code>JIRA_EMAIL</code> and <code>JIRA_API_TOKEN</code> in the server environment; Daydiff never stores or displays the token. Every draft shows its exact destination and payload. Approval is a separate human click, and nothing is sent until you also submit an approved entry. Timeouts become UNKNOWN and must be reconciled before any retry.</p>
+            <p className="micro-copy">Release B integration. Credentials are read only from <code>JIRA_BASE_URL</code>, <code>JIRA_EMAIL</code> and <code>JIRA_API_TOKEN</code>; the token is never stored or displayed. Every draft shows its exact destination and payload, approval is a separate human click, and nothing is sent until you submit an approved entry. Timeouts become UNKNOWN and must be reconciled before any retry.</p>
             <div className="policy-status">
               <span>
                 {jiraStatus?.verified
@@ -273,7 +343,7 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
             {!jiraStatus?.environmentConfigured && (
               <div className="preview-access">
                 <strong>Local mock option</strong>
-                <p>Start the Docker mock with <code>npm run docker:jira:up</code>, then launch the server with the mock environment variables documented in <code>docs/jira-integration.md</code>. The mock is synthetic and is not a real Jira connection.</p>
+                <p>Start the Docker mock with <code>npm run docker:jira:up</code>, then launch the server with the mock environment variables from <code>docs/jira-integration.md</code>. The mock is synthetic, not a real Jira connection.</p>
               </div>
             )}
             {jiraStatus && (
@@ -424,48 +494,54 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
                   <button type="button" className="secondary-button" disabled={busy} onClick={() => { void compact(false); }}>Optimize & checkpoint WAL</button>
                   <button type="button" className="secondary-button" disabled={busy} onClick={() => { void compact(true); }}>Vacuum & reclaim space</button>
                 </div>
-                <p className="micro-copy">Vacuum rewrites the local database file to reclaim free pages and enable incremental auto-vacuum; it can take a moment on very large databases. Source files and exports are untouched.</p>
+                <p className="micro-copy">Vacuum rewrites the local database file to reclaim free pages; it may take a moment on large databases. Source files and exports are untouched.</p>
               </div>
             )}
-            <h3>Retention cutoff</h3>
-            <p className="micro-copy">Deletes indexed evidence older than the cutoff, removes its excerpts and cached snippets, and marks dependent outputs stale. Original source files are never deleted.</p>
-            <div className="inline-form">
-              <label>Delete evidence before (UTC instant)
-                <input value={before} onChange={(event) => setBefore(event.target.value)} />
-              </label>
+            <section className="danger-zone">
+              <h3>Retention cutoff</h3>
+              <p className="micro-copy">Deletes indexed evidence older than the cutoff, removes its excerpts and cached snippets, and marks dependent outputs stale. Original source files are never deleted.</p>
+              <div className="inline-form">
+                <label>Delete evidence before (UTC instant)
+                  <input value={before} onChange={(event) => setBefore(event.target.value)} />
+                </label>
+                <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const result = await api<{ deleted: number }>('/api/retention/delete-before', { method: 'POST', body: { profileId: state.profile.id, before } });
+                    await onChanged(); onToast(`Deleted ${result.deleted} indexed evidence item(s). Affected outputs are stale.`);
+                  } catch (error) { onError(error instanceof Error ? error.message : 'Retention delete failed'); }
+                  finally { setBusy(false); }
+                }}>Apply retention cutoff</button>
+              </div>
+            </section>
+            <section className="danger-zone">
+              <h3>Rebuild index</h3>
+              <p className="micro-copy">Rebuilds activities and evidence from enabled consented sources. Manual edits and manual activities are discarded; source files are untouched. Export anything you need first.</p>
               <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
                 setBusy(true);
                 try {
-                  const result = await api<{ deleted: number }>('/api/retention/delete-before', { method: 'POST', body: { profileId: state.profile.id, before } });
-                  await onChanged(); onToast(`Deleted ${result.deleted} indexed evidence item(s). Affected outputs are stale.`);
-                } catch (error) { onError(error instanceof Error ? error.message : 'Retention delete failed'); }
+                  const result = await api<{ sources: number; imported: number }>('/api/profile/rebuild', { method: 'POST', body: { profileId: state.profile.id } });
+                  await onChanged(); onToast(`Rebuilt index from ${result.sources} source(s), ${result.imported} new record(s).`);
+                } catch (error) { onError(error instanceof Error ? error.message : 'Rebuild failed'); }
                 finally { setBusy(false); }
-              }}>Apply retention cutoff</button>
-            </div>
-            <h3>Rebuild index</h3>
-            <p className="micro-copy">Rebuilds activities and evidence from enabled consented sources. Manual edits and manual activities are discarded; source files are untouched. Export anything you need first.</p>
-            <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
-              setBusy(true);
-              try {
-                const result = await api<{ sources: number; imported: number }>('/api/profile/rebuild', { method: 'POST', body: { profileId: state.profile.id } });
-                await onChanged(); onToast(`Rebuilt index from ${result.sources} source(s), ${result.imported} new record(s).`);
-              } catch (error) { onError(error instanceof Error ? error.message : 'Rebuild failed'); }
-              finally { setBusy(false); }
-            }}>Rebuild index from sources</button>
-            <h3>Purge this profile</h3>
-            <p className="micro-copy">Removes this profile's database records. It does not delete original source files or files you already exported, and it cannot recall previously delivered records. Release A has no remote writes.</p>
-            <label className="inline-check"><input type="checkbox" checked={purgeConfirm} onChange={(event) => setPurgeConfirm(event.target.checked)} /> I understand purge is irreversible for this local profile</label>
-            <button type="button" className="danger-button" disabled={!purgeConfirm || busy} onClick={async () => {
-              setBusy(true);
-              try {
-                await api('/api/profile/purge', { method: 'POST', body: { profileId: state.profile.id, confirm: true } });
-                onClose(); await onPurged(); onToast('Profile purged from this local database.');
-              } catch (error) { onError(error instanceof Error ? error.message : 'Purge failed'); }
-              finally { setBusy(false); }
-            }}>Purge profile data</button>
+              }}>Rebuild index from sources</button>
+            </section>
+            <section className="danger-zone">
+              <h3>Purge this profile</h3>
+              <p className="micro-copy">Removes this profile's database records. Source files, exports and previously delivered records are not recalled or deleted. Release A has no remote writes.</p>
+              <label className="inline-check"><input type="checkbox" checked={purgeConfirm} onChange={(event) => setPurgeConfirm(event.target.checked)} /> I understand purge is irreversible for this local profile</label>
+              <button type="button" className="danger-button" disabled={!purgeConfirm || busy} onClick={async () => {
+                setBusy(true);
+                try {
+                  await api('/api/profile/purge', { method: 'POST', body: { profileId: state.profile.id, confirm: true } });
+                  onClose(); await onPurged(); onToast('Profile purged from this local database.');
+                } catch (error) { onError(error instanceof Error ? error.message : 'Purge failed'); }
+                finally { setBusy(false); }
+              }}>Purge profile data</button>
+            </section>
             <div className="encryption-note">
               <strong>Encryption boundary</strong>
-              <p>Daydiff stores its SQLite database as a local file with owner-only permissions. It does not encrypt the database at rest. Use full-disk encryption and OS account protection for at-rest confidentiality.</p>
+              <p>The SQLite database is stored as a local file with owner-only permissions, not encrypted at rest. Use full-disk encryption and OS account protection for at-rest confidentiality.</p>
             </div>
           </div>
         )}

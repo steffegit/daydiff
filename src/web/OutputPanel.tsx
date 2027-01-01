@@ -4,12 +4,12 @@ import { api } from './api.js';
 import { downloadText, formatDuration } from './time.js';
 
 const AUDIENCES: Array<{ value: Audience; label: string; hint: string }> = [
-  { value: 'daily', label: 'Daily update', hint: 'Confirmed outcomes, next steps and blockers. No times or rates.' },
-  { value: 'weekly', label: 'Weekly review', hint: 'Consolidated achievements with opaque evidence references.' },
-  { value: 'handover', label: 'Shift handover', hint: 'Current state, attempted actions, pending checks and known owner.' },
-  { value: 'client', label: 'Client update', hint: 'Only the configured client boundary. No internal costs or other clients.' },
-  { value: 'worklog', label: 'Jira worklog drafts', hint: 'Local drafts only. Confirmed time and verified or unverified issues.' },
-  { value: 'allocation', label: 'Finance allocation', hint: 'Pending-review rows, policy reasons and estimated costs by currency.' },
+  { value: 'daily', label: 'Daily update', hint: 'Outcomes, next steps and blockers. No times or rates.' },
+  { value: 'weekly', label: 'Weekly review', hint: 'Key achievements with evidence references.' },
+  { value: 'handover', label: 'Shift handover', hint: 'Current state, attempted actions and owners.' },
+  { value: 'client', label: 'Client update', hint: 'Client-safe progress only. No costs or other clients.' },
+  { value: 'worklog', label: 'Jira worklog drafts', hint: 'Local Jira drafts only. Nothing is sent.' },
+  { value: 'allocation', label: 'Finance allocation', hint: 'Pending-review rows, policy reasons and estimated costs.' },
 ];
 
 const FORMAT_LABEL: Record<OutputFormat, string> = { markdown: 'Markdown', json: 'JSON', csv: 'CSV' };
@@ -125,23 +125,25 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
 
   return (
     <section className="panel output-panel" aria-labelledby="output-heading">
-      <div className="panel-heading">
+      <div className="panel-heading output-header">
         <div>
-          <p className="step-label">Step 3 · Output</p>
-          <h2 id="output-heading">Review & export</h2>
+          <p className="step-label">Output</p>
+          <h2 id="output-heading">Prepare output</h2>
         </div>
         <span className="count-chip">{locale.toUpperCase()} · {format}</span>
       </div>
-      <div className="audience-tabs" role="tablist" aria-label="Report audience">
-        {AUDIENCES.map((item) => (
-          <button key={item.value} type="button" role="tab" aria-selected={audience === item.value}
-            className={`audience-tab ${audience === item.value ? 'is-active' : ''}`} onClick={() => setAudience(item.value)}>
-            {item.label}
-          </button>
-        ))}
+      <div className="output-tabs">
+        <div className="audience-tabs" role="tablist" aria-label="Report audience">
+          {AUDIENCES.map((item) => (
+            <button key={item.value} type="button" role="tab" aria-selected={audience === item.value}
+              className={`audience-tab ${audience === item.value ? 'is-active' : ''}`} onClick={() => setAudience(item.value)}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <p className="audience-hint">{selectedAudience?.hint}</p>
       </div>
-      <p className="audience-hint">{selectedAudience?.hint}</p>
-      <div className="output-controls">
+      <div className="output-controls output-toolbar">
         <label>Format
           <select value={format} onChange={(event) => setFormat(event.target.value as OutputFormat)}>
             {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <option key={value} value={value}>{FORMAT_LABEL[value]}</option>)}
@@ -154,7 +156,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
           {generating ? 'Generating…' : 'Generate preview'}
         </button>
       </div>
-      <p className="privacy-note">Offline templates only. No model, account or network request is used. A change to evidence, time, project or policy marks outputs stale.</p>
+      <p className="privacy-note">Local only. Nothing leaves this device; edits mark previews stale.</p>
 
       {report && (
         <div className="preview-block">
@@ -173,12 +175,12 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
           <pre className="report-preview" tabIndex={0} aria-label="Generated output preview">{report.content}</pre>
         </div>
       )}
-      {!report && <div className="empty-state preview-empty"><strong>No preview yet.</strong><p>Review the activities, choose an audience, then generate a preview. Nothing leaves this device.</p></div>}
+      {!report && <div className="empty-state preview-empty"><strong>No preview yet.</strong><p>Choose an audience, then generate a preview.</p></div>}
 
       {audience === 'allocation' && (
         <div className="allocation-panel">
           <h3>Allocation lines</h3>
-          <p className="micro-copy">Every row is PENDING_REVIEW with blank approved treatment. Split mixed work only when seconds reconcile exactly.</p>
+          <p className="micro-copy">Rows stay PENDING_REVIEW with blank approval. Split lines only when seconds reconcile.</p>
           {allocations.length === 0 && <p className="micro-copy">No confirmed time to allocate.</p>}
           <div className="allocation-list">
             {allocations.map((allocation) => (
@@ -231,13 +233,13 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
       <div className="checkpoint-box">
         <div>
           <strong>Daily checkpoint</strong>
-          <p>{state.profile.checkpoint ? `Last finalized: ${state.profile.checkpoint}` : 'Not finalized yet. Suggested day uses the previous configured working day.'}</p>
+          <p>{state.profile.checkpoint ? `Last finalized: ${state.profile.checkpoint}` : 'Not finalized yet. Suggested day uses the previous working day.'}</p>
         </div>
         <button type="button" className="secondary-button" disabled={busy || generating} onClick={() => { void finalize(); }}>
           Finalize daily checkpoint
         </button>
       </div>
-      <p className="micro-copy">Finalizing is explicit and advances the checkpoint to the end of this window. Generating a draft never does.</p>
+      <p className="micro-copy">Finalizing advances the checkpoint to the end of this window. Drafting does not.</p>
     </section>
   );
 }
