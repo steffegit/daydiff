@@ -103,7 +103,7 @@ export function importSource(
           profileId: profile.id, sourceId: source.id, nativeId, timestamp, endTimestamp,
           actor: record.actor ?? null, locator: record.locator, digest: digest(JSON.stringify([nativeId, timestamp, endTimestamp, record.title, record.excerpt, record.parts ?? []])),
           excerpt: record.excerpt, evidenceType: record.evidenceType, title: record.title,
-          project: record.project ?? null, issue: record.issue ?? null,
+          project: record.project ?? null, client: record.client ?? null, issue: record.issue ?? null,
           metadata: { ...record.metadata, parts: record.parts ?? [], minutes: record.minutes, attendance: record.attendance },
         });
         if (upserted.duplicate) duplicates += 1;
@@ -120,9 +120,12 @@ export function importSource(
           addProposedTime(repo, profile, refreshed, record);
           repo.audit(profile.id, 'activity', refreshed.id, 'evidence', null, evidence.id, candidate.reason, refreshed.revision);
         } else {
+          const client = record.client ? repo.ensureClientByName(profile.id, record.client) : null;
+          const project = record.project ? repo.ensureProjectByName(profile.id, record.project, client?.id ?? null) : null;
           const activity = repo.createActivity({
             profileId: profile.id, title: record.title, status: inferStatus(record), project: record.project ?? null,
-            client: record.client ?? null, issue: record.issue ?? null,
+            client: record.client ?? null, clientId: client?.id ?? null, projectId: project?.id ?? null,
+            issue: record.issue ?? null,
             confidenceReason: excluded
               ? 'Excluded by profile exclusion rule or hidden source'
               : record.issue

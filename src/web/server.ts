@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import type { Audience, Locale, OutputFormat, ProfileKind, SourceType } from '../contracts.js';
+import type { Audience, Locale, OutputFormat, ProfileKind, SourceType, WorkMode } from '../contracts.js';
 import { DaydiffService } from '../app/service.js';
 import { JiraApiError } from '../integrations/jira-client.js';
 import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
@@ -71,6 +71,21 @@ function text(value: unknown, name: string, required = true): string {
 
 function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function queryId(value: string | null): string | null | undefined {
+  if (value === null) return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === 'all') return null;
+  return trimmed;
+}
+
+function optionalId(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new HttpError(400, 'Identifier must be a string or null');
+  const trimmed = value.trim();
+  return trimmed || null;
 }
 
 export interface ServerOptions {
@@ -172,14 +187,82 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
       timezone: text(body.timezone, 'timezone'), workingDays: Array.isArray(body.workingDays) ? body.workingDays.map(Number) : undefined,
       holidays: stringArray(body.holidays), authorizedRoots: stringArray(body.authorizedRoots),
       exclusions: stringArray(body.exclusions), clientBoundary: typeof body.clientBoundary === 'string' ? body.clientBoundary : null,
-      noDiacritics: Boolean(body.noDiacritics),
+      noDiacritics: Boolean(body.noDiacritics), workMode: typeof body.workMode === 'string' ? body.workMode as WorkMode : undefined,
     });
   }
   if (method === 'GET' && path === '/api/state') {
     return service.state(text(query.get('profileId'), 'profileId'), {
       start: query.get('start') ?? undefined, end: query.get('end') ?? undefined, date: query.get('date') ?? undefined,
       selectionId: query.get('selectionId') ?? undefined, now: query.get('now') ?? undefined,
+      clientId: queryId(query.get('clientId')), projectId: queryId(query.get('projectId')),
     });
+  }
+  if (method === 'GET' && path === '/api/work') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    const profile = service.repo.requireProfile(profileId);
+    return {
+      schemaVersion: '1.0.0', profileId, workMode: profile.workMode,
+      activeClientId: profile.activeClientId, activeProjectId: profile.activeProjectId,
+      clients: service.listClients(profileId), projects: service.listProjects(profileId),
+    };
+  }
+  if ((method === 'GET' || method === 'POST') && (path === '/api/clients' || path === '/api/work/clients')) {
+    if (method === 'GET') return { clients: service.listClients(text(query.get('profileId'), 'profileId')) };
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    return service.createClient(profileId, {
+      id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
+      name: text(body.name, 'name'),
+      code: typeof body.code === 'string' ? body.code : null,
+      color: typeof body.color === 'string' ? body.color : null,
+    });
+  }
+  const clientMatch = /^\/api\/(?:work\/)?clients\/([^/]+)$/.exec(path);
+  if (clientMatch) {
+    const clientId = decodeURIComponent(clientMatch[1] ?? '');
+    if (method === 'PATCH') {
+      const body = await readJson(request);
+      return service.updateClient(text(body.profileId ?? query.get('profileId'), 'profileId'), clientId, {
+        name: typeof body.name === 'string' ? body.name : undefined,
+        code: body.code === undefined ? undefined : typeof body.code === 'string' ? body.code : null,
+        color: body.color === undefined ? undefined : typeof body.color === 'string' ? body.color : null,
+      });
+    }
+    if (method === 'DELETE') {
+      service.deleteClient(text(query.get('profileId'), 'profileId'), clientId);
+      return { ok: true };
+    }
+  }
+  if ((method === 'GET' || method === 'POST') && (path === '/api/projects' || path === '/api/work/projects')) {
+    if (method === 'GET') return { projects: service.listProjects(text(query.get('profileId'), 'profileId'), queryId(query.get('clientId'))) };
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    return service.createProject(profileId, {
+      id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
+      clientId: optionalId(body.clientId) ?? null,
+      name: text(body.name, 'name'),
+      code: typeof body.code === 'string' ? body.code : null,
+      color: typeof body.color === 'string' ? body.color : null,
+      role: typeof body.role === 'string' ? body.role : null,
+    });
+  }
+  const projectMatch = /^\/api\/(?:work\/)?projects\/([^/]+)$/.exec(path);
+  if (projectMatch) {
+    const projectId = decodeURIComponent(projectMatch[1] ?? '');
+    if (method === 'PATCH') {
+      const body = await readJson(request);
+      return service.updateProject(text(body.profileId ?? query.get('profileId'), 'profileId'), projectId, {
+        name: typeof body.name === 'string' ? body.name : undefined,
+        clientId: optionalId(body.clientId),
+        code: body.code === undefined ? undefined : typeof body.code === 'string' ? body.code : null,
+        color: body.color === undefined ? undefined : typeof body.color === 'string' ? body.color : null,
+        role: body.role === undefined ? undefined : typeof body.role === 'string' ? body.role : null,
+      });
+    }
+    if (method === 'DELETE') {
+      service.deleteProject(text(query.get('profileId'), 'profileId'), projectId);
+      return { ok: true };
+    }
   }
   if (method === 'GET' && path === '/api/discover') return { candidates: service.discoverSources(text(query.get('profileId'), 'profileId')) };
   if (method === 'POST' && path === '/api/preview-import') {
@@ -216,6 +299,8 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
     return service.addManualActivity(text(body.profileId, 'profileId'), {
       title: text(body.title, 'title'), status: body.status as never, project: typeof body.project === 'string' ? body.project : null,
       client: typeof body.client === 'string' ? body.client : null, issue: typeof body.issue === 'string' ? body.issue : null,
+      clientId: optionalId(body.clientId), projectId: optionalId(body.projectId),
+      role: typeof body.role === 'string' ? body.role : null,
       context: typeof body.context === 'string' ? body.context : null, blocker: typeof body.blocker === 'string' ? body.blocker : null,
       workDate: typeof body.workDate === 'string' ? body.workDate : undefined,
       confirmedSeconds: body.confirmedSeconds === null || body.confirmedSeconds === undefined ? null : Number(body.confirmedSeconds),
@@ -279,6 +364,7 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
       selectionId: text(body.selectionId, 'selectionId'), audience: text(body.audience, 'audience') as Audience,
       locale: (body.locale as Locale | undefined) ?? undefined, format: (body.format as OutputFormat | undefined) ?? undefined,
       excel: body.excel === true,
+      clientId: optionalId(body.clientId), projectId: optionalId(body.projectId),
     });
   }
   if (method === 'POST' && path === '/api/finalize') {
@@ -291,7 +377,7 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
   }
   if (method === 'GET' && path === '/api/allocations') {
     const profileId = text(query.get('profileId'), 'profileId');
-    return { allocations: service.allocationsDetailed(profileId) };
+    return { allocations: service.allocationsDetailed(profileId, { clientId: queryId(query.get('clientId')), projectId: queryId(query.get('projectId')) }) };
   }
   const allocationMatch = /^\/api\/allocation\/([^/]+)\/split$/.exec(path);
   if (method === 'POST' && allocationMatch) {
@@ -311,6 +397,11 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
       locale: body.locale as Locale | undefined, noDiacritics: typeof body.noDiacritics === 'boolean' ? body.noDiacritics : undefined,
       checkpoint: body.checkpoint === null ? null : typeof body.checkpoint === 'string' ? body.checkpoint : undefined,
       exclusions: Array.isArray(body.exclusions) ? stringArray(body.exclusions) : undefined,
+      name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined,
+      workMode: typeof body.workMode === 'string' ? body.workMode as WorkMode : undefined,
+      activeClientId: optionalId(body.activeClientId !== undefined ? body.activeClientId : body.clientId),
+      activeProjectId: optionalId(body.activeProjectId !== undefined ? body.activeProjectId : body.projectId),
+      clientBoundary: body.clientBoundary === undefined ? undefined : typeof body.clientBoundary === 'string' ? body.clientBoundary : null,
     });
   }
   if (method === 'POST' && path === '/api/profile/rebuild') {

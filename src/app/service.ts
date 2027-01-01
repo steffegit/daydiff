@@ -1,9 +1,9 @@
 import {
   SCHEMA_VERSION,
-  type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Evidence,
-  type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind,
+  type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Client, type Evidence,
+  type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind, type Project,
   type ReportResult, type ReviewState, type Source, type SourceType, type TimeEntry, type TimeSummary,
-  type WorklogDraft,
+  type WorklogDraft, type WorkMode,
 } from '../contracts.js';
 import { openDatabase, type Sqlite } from '../db/database.js';
 import { compactDatabase, databaseStorageStats, optimizeDatabase, type StorageStats } from '../db/storage.js';
@@ -23,6 +23,7 @@ export interface ServiceOptions { clock?: () => string; dbPath?: string }
 
 export interface StateOptions {
   start?: string; end?: string; date?: string; selectionId?: string; now?: string;
+  clientId?: string | null; projectId?: string | null;
 }
 
 function selectedEvidenceIds(selectionIds: string[]): string[] { return [...new Set(selectionIds)].sort(); }
@@ -55,8 +56,57 @@ export class DaydiffService {
   initProfile(input: {
     id: string; name?: string; kind?: ProfileKind; locale?: Locale; timezone: string;
     workingDays?: number[]; holidays?: string[]; authorizedRoots?: string[]; exclusions?: string[];
-    clientBoundary?: string | null; noDiacritics?: boolean;
+    clientBoundary?: string | null; noDiacritics?: boolean; workMode?: WorkMode;
   }): Profile { return this.repo.createProfile(input); }
+
+  listClients(profileId: string): Client[] { return this.repo.listClients(profileId); }
+  createClient(profileId: string, input: { id?: string; name: string; code?: string | null; color?: string | null }): Client {
+    return this.repo.createClient({ profileId, ...input });
+  }
+  updateClient(profileId: string, id: string, changes: { name?: string; code?: string | null; color?: string | null }): Client {
+    return this.repo.updateClient(profileId, id, changes);
+  }
+  deleteClient(profileId: string, id: string): void { this.repo.deleteClient(profileId, id); }
+  listProjects(profileId: string, clientId?: string | null): Project[] { return this.repo.listProjects(profileId, clientId); }
+  createProject(profileId: string, input: {
+    id?: string; clientId?: string | null; name: string; code?: string | null; color?: string | null; role?: string | null;
+  }): Project { return this.repo.createProject({ profileId, ...input }); }
+  updateProject(profileId: string, id: string, changes: {
+    name?: string; clientId?: string | null; code?: string | null; color?: string | null; role?: string | null;
+  }): Project { return this.repo.updateProject(profileId, id, changes); }
+  deleteProject(profileId: string, id: string): void { this.repo.deleteProject(profileId, id); }
+
+  private resolveFilter(profile: Profile, options: { clientId?: string | null; projectId?: string | null }): {
+    client: Client | null; project: Project | null;
+  } {
+    const clientId = options.clientId !== undefined ? options.clientId : profile.activeClientId;
+    const explicitClient = options.clientId !== undefined && options.clientId !== profile.activeClientId;
+    let projectId = options.projectId !== undefined ? options.projectId : (explicitClient ? null : profile.activeProjectId);
+    let client = clientId ? this.repo.requireClientForProfile(clientId, profile.id) : null;
+    let project = projectId ? this.repo.requireProjectForProfile(projectId, profile.id) : null;
+    if (project && client && project.clientId !== null && project.clientId !== client.id) {
+      throw new Error('Project does not belong to client');
+    }
+    if (project && !client && project.clientId !== null) {
+      client = this.repo.requireClientForProfile(project.clientId, profile.id);
+    }
+    if (!project && projectId) projectId = null;
+    return { client, project };
+  }
+
+  private activityMatchesFilter(activity: Activity, client: Client | null, project: Project | null): boolean {
+    if (client) {
+      const matchClient = activity.clientId === client.id
+        || (!activity.clientId && activity.client && activity.client.trim().toLowerCase() === client.name.trim().toLowerCase());
+      if (!matchClient) return false;
+    }
+    if (project) {
+      const matchProject = activity.projectId === project.id
+        || (!activity.projectId && activity.project && activity.project.trim().toLowerCase() === project.name.trim().toLowerCase());
+      if (!matchProject) return false;
+    }
+    return true;
+  }
 
   discoverSources(profileId: string): Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }> {
     const profile = this.repo.requireProfile(profileId);
@@ -110,6 +160,7 @@ export class DaydiffService {
 
   addManualActivity(profileId: string, input: {
     title: string; status?: ActivityStatus; project?: string | null; client?: string | null; issue?: string | null;
+    clientId?: string | null; projectId?: string | null; role?: string | null;
     context?: string | null; blocker?: string | null; workDate?: string; confirmedSeconds?: number | null; billability?: Billability;
   }): Activity {
     const profile = this.repo.requireProfile(profileId);
@@ -117,7 +168,8 @@ export class DaydiffService {
     if (!title) throw new Error('Activity title is required');
     const activity = this.repo.createActivity({
       profileId: profile.id, title, status: input.status ?? 'unknown', project: input.project || null,
-      client: input.client || null, issue: input.issue || null, context: input.context || null,
+      client: input.client || null, clientId: input.clientId, projectId: input.projectId, role: input.role,
+      issue: input.issue || null, context: input.context || null,
       blocker: input.blocker || null, confidenceReason: 'Manually added by the user',
       stableKey: `manual:${title}:${this.repo.clock()}`,
     });
@@ -128,7 +180,7 @@ export class DaydiffService {
       profileId, sourceId: source.id, nativeId: activity.id, timestamp, endTimestamp: null,
       actor: 'local-user', locator: `manual://${activity.id}`, digest: stableId('manual', activity.id, title, workDate),
       excerpt: redactExcerpt(input.context || title), evidenceType: 'manual', title,
-      project: input.project || null, issue: input.issue || null,
+      project: activity.project, client: activity.client, issue: input.issue || null,
       metadata: { parts: [{ id: 'manual', timestamp, actor: 'human', text: redactText(input.context || title) }] },
     }).evidence;
     this.repo.linkEvidence(activity.id, evidence.id);
@@ -194,7 +246,7 @@ export class DaydiffService {
   updateActivity(profileId: string, activityId: string, changes: Record<string, unknown>): Activity {
     const activity = this.repo.requireActivity(activityId);
     if (activity.profileId !== profileId) throw new Error('Cross-profile activity edit rejected');
-    const allowed = ['title', 'titleRo', 'status', 'project', 'client', 'issue', 'private', 'context', 'contextRo', 'blocker', 'blockerRo', 'excluded'];
+    const allowed = ['title', 'titleRo', 'status', 'project', 'client', 'clientId', 'projectId', 'role', 'issue', 'private', 'context', 'contextRo', 'blocker', 'blockerRo', 'excluded'];
     const clean: Record<string, unknown> = {};
     for (const key of allowed) if (key in changes) clean[key] = changes[key];
     if (typeof clean.title === 'string' && !clean.title.trim()) throw new Error('Activity title cannot be empty');
@@ -235,10 +287,16 @@ export class DaydiffService {
     return result;
   }
 
-  allocationsDetailed(profileId: string): Allocation[] {
-    this.repo.requireProfile(profileId);
+  allocationsDetailed(profileId: string, options: { clientId?: string | null; projectId?: string | null } = {}): Allocation[] {
+    const profile = this.repo.requireProfile(profileId);
     syncAllocations(this.repo, profileId);
-    return listAllocationsDetailed(this.repo, profileId);
+    const allocations = listAllocationsDetailed(this.repo, profileId);
+    const filter = this.resolveFilter(profile, options);
+    if (!filter.client && !filter.project) return allocations;
+    const matchingIds = new Set(this.repo.listActivities(profileId)
+      .filter((activity) => this.activityMatchesFilter(activity, filter.client, filter.project))
+      .map((activity) => activity.id));
+    return allocations.filter((allocation) => matchingIds.has(allocation.activityId ?? ''));
   }
 
   windowFor(profile: Profile, options: { start?: string; end?: string; now?: string; yesterday?: boolean }): { start: string; end: string; label: string } {
@@ -255,6 +313,9 @@ export class DaydiffService {
 
   state(profileId: string, options: StateOptions = {}): ReviewState {
     const profile = this.repo.requireProfile(profileId);
+    const filter = this.resolveFilter(profile, options);
+    const clients = this.repo.listClients(profileId);
+    const projects = this.repo.listProjects(profileId);
     let selection = options.selectionId ? this.repo.requireSelection(options.selectionId, profileId) : null;
     const window = selection
       ? { start: selection.windowStart, end: selection.windowEnd, label: localDate(selection.windowStart, profile.timezone) }
@@ -264,16 +325,29 @@ export class DaydiffService {
     const sources = this.repo.listSources(profileId);
     const allEvidence = this.repo.listEvidence(profileId);
     const hiddenSources = new Set(sources.filter((source) => source.hidden || !source.enabled).map((source) => source.id));
-    const threads = allEvidence.filter((evidence) => inHalfOpenRange(evidence.timestamp, window));
+    const allActivities = this.repo.listActivities(profileId);
+    const matchingActivities = filter.client || filter.project
+      ? allActivities.filter((activity) => this.activityMatchesFilter(activity, filter.client, filter.project))
+      : allActivities;
+    const matchingEvidenceIds = new Set(matchingActivities.flatMap((activity) => activity.evidence.map((evidence) => evidence.id)));
+    const clientName = filter.client?.name.trim().toLowerCase() ?? null;
+    const projectName = filter.project?.name.trim().toLowerCase() ?? null;
+    const threads = allEvidence.filter((evidence) => {
+      if (!inHalfOpenRange(evidence.timestamp, window)) return false;
+      if (!filter.client && !filter.project) return true;
+      if (matchingEvidenceIds.has(evidence.id)) return true;
+      if (clientName && evidence.client?.trim().toLowerCase() === clientName) return true;
+      if (projectName && !clientName && evidence.project?.trim().toLowerCase() === projectName) return true;
+      return false;
+    });
     if (!selection) {
       const ids = selectedEvidenceIds(threads.filter((evidence) => !hiddenSources.has(evidence.sourceId)).map((evidence) => evidence.id));
       selection = this.repo.createSelection({ profileId, evidenceIds: ids, windowStart: window.start, windowEnd: window.end });
     }
     const selectedSet = new Set(selection.evidenceIds);
-    const allActivities = this.repo.listActivities(profileId);
     const windowStartDate = localDate(window.start, profile.timezone);
     const windowEndDate = localDate(new Date(new Date(window.end).getTime() - 1).toISOString(), profile.timezone);
-    const activities = allActivities.map((activity) => ({
+    const activities = matchingActivities.map((activity) => ({
       ...activity,
       timeEntries: activity.timeEntries.filter((entry) => entry.workDate >= windowStartDate && entry.workDate <= windowEndDate),
     }));
@@ -298,10 +372,13 @@ export class DaydiffService {
     const checkpoint = profile.checkpoint;
     const missedItems = checkpoint
       ? allEvidence.filter((evidence) => new Date(evidence.timestamp).getTime() < new Date(checkpoint).getTime() && new Date(evidence.createdAt).getTime() > new Date(checkpoint).getTime())
+        .filter((evidence) => !filter.client && !filter.project || matchingEvidenceIds.has(evidence.id))
       : [];
     const missingEvidence = included.filter((activity) => activity.evidence.length === 0 && !activity.confidenceReason.startsWith('Manually added')).length;
     return {
-      schemaVersion: SCHEMA_VERSION, profile, window, sources, threads, activities, selection,
+      schemaVersion: SCHEMA_VERSION, profile, window, sources, threads, activities, clients, projects,
+      filters: { clientId: filter.client?.id ?? null, projectId: filter.project?.id ?? null },
+      selection,
       coverage: sources.map((source) => source.coverage), warnings, missedItems,
       summary: {
         ...timeSummary, unallocatedSeconds: Math.max(0, confirmedSeconds - allocatedSeconds),
@@ -321,7 +398,10 @@ export class DaydiffService {
     return { selectionId: selection.id };
   }
 
-  list(profileId: string, options: { yesterday?: boolean; json?: boolean; selectionId?: string; date?: string; start?: string; end?: string; now?: string } = {}): ListResponse {
+  list(profileId: string, options: {
+    yesterday?: boolean; json?: boolean; selectionId?: string; date?: string; start?: string; end?: string; now?: string;
+    clientId?: string | null; projectId?: string | null;
+  } = {}): ListResponse {
     const profile = this.repo.requireProfile(profileId);
     const state = this.state(profileId, { ...options });
     const selected = new Set(state.selection.evidenceIds);
@@ -333,12 +413,16 @@ export class DaydiffService {
     };
   }
 
-  report(profileId: string, input: { selectionId: string; audience: Audience; locale?: Locale; format?: OutputFormat; excel?: boolean }): ReportResult {
+  report(profileId: string, input: {
+    selectionId: string; audience: Audience; locale?: Locale; format?: OutputFormat; excel?: boolean;
+    clientId?: string | null; projectId?: string | null;
+  }): ReportResult {
     const profile = this.repo.requireProfile(profileId);
+    const filter = this.resolveFilter(profile, { clientId: input.clientId, projectId: input.projectId });
     return generateReport(this.repo, profile, {
       selectionId: input.selectionId, audience: input.audience,
       locale: input.locale ?? profile.locale, format: input.format ?? (input.audience === 'allocation' ? 'csv' : input.audience === 'worklog' ? 'json' : 'markdown'),
-      excel: input.excel,
+      excel: input.excel, clientId: filter.client?.id ?? null, projectId: filter.project?.id ?? null,
     });
   }
 

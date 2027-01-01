@@ -3,6 +3,9 @@ export const TEMPLATE_VERSION = 'A1' as const;
 
 export type Locale = 'en' | 'ro';
 export type ProfileKind = 'work' | 'client' | 'personal';
+export type WorkMode = 'company_employee' | 'outsourcing' | 'personal';
+export const WORK_ROLES = ['frontend', 'backend', 'fullstack', 'design', 'ops', 'qa', 'management', 'other'] as const;
+export type WorkRole = (typeof WORK_ROLES)[number] | string;
 export type SourceType =
   | 'manual'
   | 'text'
@@ -39,7 +42,32 @@ export interface Profile {
   checkpoint: string | null;
   joinMinutes: number;
   noDiacritics: boolean;
+  workMode: WorkMode;
+  activeClientId: string | null;
+  activeProjectId: string | null;
   createdAt: string;
+}
+
+export interface Client {
+  id: string;
+  profileId: string;
+  name: string;
+  code: string | null;
+  color: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Project {
+  id: string;
+  profileId: string;
+  clientId: string | null;
+  name: string;
+  code: string | null;
+  color: string | null;
+  role: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Source {
@@ -86,6 +114,7 @@ export interface Evidence {
   evidenceType: string;
   title: string;
   project: string | null;
+  client?: string | null;
   issue: string | null;
   metadata: {
     parts?: EvidencePart[];
@@ -108,6 +137,9 @@ export interface Activity {
   originalStatus: ActivityStatus;
   project: string | null;
   client: string | null;
+  clientId?: string | null;
+  projectId?: string | null;
+  role?: string | null;
   issue: string | null;
   confidenceReason: string;
   private: boolean;
@@ -231,6 +263,9 @@ export interface ReviewState {
   sources: Source[];
   threads: Evidence[];
   activities: Activity[];
+  clients: Client[];
+  projects: Project[];
+  filters: { clientId: string | null; projectId: string | null };
   selection: Selection;
   coverage: SourceCoverage[];
   warnings: string[];

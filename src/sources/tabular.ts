@@ -13,10 +13,19 @@ function objectRow(headers: string[], values: string[]): Record<string, string> 
   return Object.fromEntries(headers.map((header, index) => [header, values[index] ?? '']));
 }
 
+function validHeaders(headers: string[], required: string[], optional: string[]): boolean {
+  if (new Set(headers).size !== headers.length) return false;
+  const allowed = new Set([...required, ...optional]);
+  if (!headers.every((header) => allowed.has(header))) return false;
+  return required.every((header) => headers.includes(header));
+}
+
 function activityRecords(locator: string, context: AdapterContext): ReadResult {
   const rows = parseCsv(readFileSync(locator, 'utf8').replace(/^\uFEFF/, ''));
   const headers = rows.shift()?.values ?? [];
-  if (headers.join(',') !== ACTIVITY_HEADER) throw new Error(`Activity CSV header must be ${ACTIVITY_HEADER}`);
+  if (!validHeaders(headers, ACTIVITY_HEADER.split(','), ['client'])) {
+    throw new Error(`Activity CSV header must be ${ACTIVITY_HEADER} (optional client column)`);
+  }
   const records: ImportedRecord[] = [];
   const warnings: string[] = [];
   let quarantined = 0;
@@ -35,7 +44,7 @@ function activityRecords(locator: string, context: AdapterContext): ReadResult {
       records.push({
         nativeId: value.external_id, timestamp, locator: `${locator}#row-${row.line}`,
         title: value.title ?? '', excerpt: redactExcerpt(notes || value.title || ''), evidenceType: 'activity-note',
-        project: value.project || null, issue: value.issue || null, minutes,
+        project: value.project || null, client: value.client || null, issue: value.issue || null, minutes,
         parts: [{ id: `row-${row.line}`, timestamp, actor: 'human', text: redactText(notes || value.title || '') }],
         metadata: { row: row.line },
       });
@@ -54,7 +63,9 @@ function activityRecords(locator: string, context: AdapterContext): ReadResult {
 function calendarRecords(locator: string): ReadResult {
   const rows = parseCsv(readFileSync(locator, 'utf8').replace(/^\uFEFF/, ''));
   const headers = rows.shift()?.values ?? [];
-  if (headers.join(',') !== CALENDAR_HEADER) throw new Error(`Calendar CSV header must be ${CALENDAR_HEADER}`);
+  if (!validHeaders(headers, CALENDAR_HEADER.split(','), ['client'])) {
+    throw new Error(`Calendar CSV header must be ${CALENDAR_HEADER} (optional client column)`);
+  }
   const records: ImportedRecord[] = [];
   const warnings: string[] = [];
   let quarantined = 0;
@@ -73,7 +84,7 @@ function calendarRecords(locator: string): ReadResult {
       records.push({
         nativeId: value.external_id ?? digest(row.values.join(',')), timestamp: start, endTimestamp: end,
         locator: `${locator}#row-${row.line}`, title: value.title ?? '', excerpt: redactExcerpt(value.title ?? ''),
-        evidenceType: 'calendar', project: value.project || null, attendance,
+        evidenceType: 'calendar', project: value.project || null, client: value.client || null, attendance,
         parts: [{ id: `event-${row.line}`, timestamp: start, actor: 'human', text: redactText(value.title ?? '') }],
         metadata: { row: row.line },
       });
@@ -90,18 +101,18 @@ function calendarRecords(locator: string): ReadResult {
 }
 
 export const activityCsvAdapter: SourceAdapter = {
-  type: 'activity-csv', parserVersion: 'activity-csv-1.0',
+  type: 'activity-csv', parserVersion: 'activity-csv-1.1',
   detect: (locator) => /\.csv$/i.test(locator),
-  preview: (locator) => ({ available: statSync(locator).isFile(), summary: `Reads ${ACTIVITY_HEADER} rows.`, wouldAccess: [locator] }),
+  preview: (locator) => ({ available: statSync(locator).isFile(), summary: `Reads ${ACTIVITY_HEADER} rows (optional trailing client column).`, wouldAccess: [locator] }),
   readSince: activityRecords,
   resolveEvidence(locator, nativeId, context) { return activityRecords(locator, context).records.find((record) => record.nativeId === nativeId) ?? null; },
   health(locator) { try { return { available: statSync(locator).isFile(), error: null }; } catch { return { available: false, error: 'CSV is missing or unreadable' }; } },
 };
 
 export const calendarCsvAdapter: SourceAdapter = {
-  type: 'calendar-csv', parserVersion: 'calendar-csv-1.0',
+  type: 'calendar-csv', parserVersion: 'calendar-csv-1.1',
   detect: (locator) => /\.csv$/i.test(locator),
-  preview: (locator) => ({ available: statSync(locator).isFile(), summary: `Reads ${CALENDAR_HEADER} rows with offsets.`, wouldAccess: [locator] }),
+  preview: (locator) => ({ available: statSync(locator).isFile(), summary: `Reads ${CALENDAR_HEADER} rows with offsets (optional trailing client column).`, wouldAccess: [locator] }),
   readSince: (locator) => calendarRecords(locator),
   resolveEvidence(locator, nativeId) { return calendarRecords(locator).records.find((record) => record.nativeId === nativeId) ?? null; },
   health(locator) { try { return { available: statSync(locator).isFile(), error: null }; } catch { return { available: false, error: 'CSV is missing or unreadable' }; } },
