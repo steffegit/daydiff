@@ -53,7 +53,7 @@ describe('cross-platform packaging configuration', () => {
     expect(workflow).toContain('scripts/build-flatpak.sh');
     expect(workflow).toContain('package:bsd');
     expect(workflow).toContain('DAYDIFF_DESKTOP_SMOKE_OK');
-    expect(workflow).toContain('softprops/action-gh-release@v2');
+    expect(workflow).toContain('softprops/action-gh-release@v3');
     expect(workflow).toContain('SHA256SUMS.txt');
   });
 
