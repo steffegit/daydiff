@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -16,7 +15,7 @@ import { startMockJira, type MockJiraHandle } from '../mock/jira/server.mjs';
 import { cleanupTemp, fixturesRoot, makeService, tempDir, WORK_DATE } from './helpers.js';
 
 const CLI = resolve(process.cwd(), 'src/cli/main.ts');
-const TSX_LOADER = fileURLToPath(import.meta.resolve('tsx'));
+const TSX_LOADER = import.meta.resolve('tsx');
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {

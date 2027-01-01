@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { startServer } from '../src/web/server.js';
 import { providerDefinitions, providerPathContext, providerStatuses, getProviderDefinition } from '../src/providers/registry.js';
 import { cleanupTemp, createWorkProfile, makeService, tempDir, writeFile, WORK_DATE } from './helpers.js';
@@ -39,7 +39,7 @@ describe('provider registry and availability-only detection', () => {
       expect(definition.cloudChatsAccessible).toBe(false);
       expect(definition.candidates(context).length).toBeGreaterThan(0);
       for (const candidate of definition.candidates(context)) {
-        expect(candidate.path.startsWith('/')).toBe(true);
+        expect(isAbsolute(candidate.path)).toBe(true);
         expect(candidate.label.length).toBeGreaterThan(0);
       }
       if (definition.reader.status === 'local-adapter') {
