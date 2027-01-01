@@ -178,21 +178,54 @@ jobs:
           retention-days: 30
 
   release:
-    name: Attach artifacts to GitHub Release
+    name: Publish tagged GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [macos, windows, linux, bsd-portable]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           path: dist-artifacts
           merge-multiple: true
-      - name: Generate checksums
+      - name: Validate tag matches package version
+        shell: bash
         run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          test "v${VERSION}" = "${GITHUB_REF_NAME}" || { echo "Tag ${GITHUB_REF_NAME} does not match package version v${VERSION}" >&2; exit 1; }
+      - name: Add source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz --prefix="daydiff-${GITHUB_REF_NAME}/" -o "dist-artifacts/daydiff-${GITHUB_REF_NAME}-source.tar.gz" HEAD
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
           cd dist-artifacts
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v3
         with:
+          name: Daydiff ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          body: |
+            ## Daydiff ${{ github.ref_name }}
+
+            Unsigned local-first desktop builds and portable bundles, plus source and checksums.
+
+            - macOS: unsigned DMG + ZIP (arm64 and x64)
+            - Windows: NSIS installer + portable ZIP (x64)
+            - Linux: AppImage, deb, rpm, tar.gz and Flatpak (x64 and arm64)
+            - BSD/POSIX: portable tarball (Node 22+)
+            - Source: `daydiff-${{ github.ref_name }}-source.tar.gz` and GitHub's auto-generated source archives
+            - `SHA256SUMS.txt` for every uploaded artifact
+
+            Builds are unsigned by design; sign/notarize them yourself.
           files: dist-artifacts/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          make_latest: true
