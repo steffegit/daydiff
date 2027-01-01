@@ -7,6 +7,7 @@ import {
   type Billability,
   type Client,
   type Evidence,
+  type GlobalSettings,
   type Locale,
   type Project,
   type WorkMode,
@@ -27,6 +28,7 @@ import {
   type Audience,
 } from '../contracts.js';
 import { stableId } from '../util/id.js';
+import { applyGlobalSettingsPatch, DEFAULT_GLOBAL_SETTINGS, hydrateGlobalSettings, isValidTimezone } from '../settings/global.js';
 
 interface ProfileRow {
   id: string; name: string; kind: ProfileKind; locale: Locale; timezone: string;
@@ -194,6 +196,7 @@ export class Repository {
   }): Profile {
     const existing = this.getProfile(input.id);
     if (existing) return existing;
+    if (!isValidTimezone(input.timezone)) throw new Error(`Invalid timezone: ${input.timezone}`);
     const now = this.clock();
     const kind = input.kind ?? 'work';
     const workMode = input.workMode ?? (kind === 'client' ? 'outsourcing' : kind === 'personal' ? 'personal' : 'company_employee');
@@ -222,10 +225,13 @@ export class Repository {
     return (this.db.prepare('SELECT * FROM profiles ORDER BY id').all() as ProfileRow[]).map(mapProfile);
   }
   updateProfile(id: string, changes: Partial<Pick<Profile,
-    'checkpoint' | 'authorizedRoots' | 'exclusions' | 'locale' | 'noDiacritics' | 'joinMinutes'
+    'checkpoint' | 'authorizedRoots' | 'exclusions' | 'locale' | 'noDiacritics' | 'joinMinutes' | 'timezone'
     | 'name' | 'workMode' | 'activeClientId' | 'activeProjectId' | 'clientBoundary'
   >>): Profile {
     const current = this.requireProfile(id);
+    if (changes.timezone !== undefined && !isValidTimezone(changes.timezone)) {
+      throw new Error(`Invalid timezone: ${changes.timezone}`);
+    }
     const activeClientId = changes.activeClientId === undefined ? current.activeClientId : changes.activeClientId;
     let activeProjectId = changes.activeProjectId === undefined ? current.activeProjectId : changes.activeProjectId;
     if (activeClientId !== null) this.requireClientForProfile(activeClientId, id);
@@ -248,16 +254,47 @@ export class Repository {
         if (activeClientId === null || project.clientId !== activeClientId) activeProjectId = null;
       }
     }
-    this.db.prepare(`UPDATE profiles SET checkpoint=?,authorized_roots=?,exclusions=?,locale=?,no_diacritics=?,join_minutes=?,
+    this.db.prepare(`UPDATE profiles SET checkpoint=?,authorized_roots=?,exclusions=?,locale=?,timezone=?,no_diacritics=?,join_minutes=?,
       name=?,work_mode=?,active_client_id=?,active_project_id=?,client_boundary=? WHERE id=?`).run(
       changes.checkpoint === undefined ? current.checkpoint : changes.checkpoint,
       JSON.stringify(changes.authorizedRoots ?? current.authorizedRoots),
       JSON.stringify(changes.exclusions ?? current.exclusions), changes.locale ?? current.locale,
+      changes.timezone ?? current.timezone,
       (changes.noDiacritics ?? current.noDiacritics) ? 1 : 0, changes.joinMinutes ?? current.joinMinutes,
       changes.name ?? current.name, changes.workMode ?? current.workMode, activeClientId, activeProjectId,
       changes.clientBoundary === undefined ? current.clientBoundary : changes.clientBoundary, id,
     );
     return this.requireProfile(id);
+  }
+
+  getGlobalSettings(): GlobalSettings {
+    const row = this.db.prepare('SELECT * FROM global_settings WHERE id=1').get() as {
+      locale: string; theme: string; timezone: string | null; retention: string;
+      provider_defaults: string; client_defaults: string; updated_at: string;
+    } | undefined;
+    if (!row) {
+      const initial = { ...DEFAULT_GLOBAL_SETTINGS, updatedAt: this.clock() };
+      this.db.prepare(`INSERT OR IGNORE INTO global_settings(id,locale,theme,timezone,retention,provider_defaults,client_defaults,updated_at)
+        VALUES (1,?,?,?,?,?,?,?)`).run(
+        initial.locale, initial.theme, initial.timezone, JSON.stringify(initial.retention),
+        JSON.stringify(initial.providerDefaults), JSON.stringify(initial.clientDefaults), initial.updatedAt,
+      );
+      return { ...initial, retention: { ...initial.retention } };
+    }
+    return hydrateGlobalSettings({
+      locale: row.locale, theme: row.theme, timezone: row.timezone, retention: row.retention,
+      providerDefaults: row.provider_defaults, clientDefaults: row.client_defaults, updatedAt: row.updated_at,
+    });
+  }
+
+  updateGlobalSettings(patch: unknown): GlobalSettings {
+    const current = this.getGlobalSettings();
+    const next = applyGlobalSettingsPatch(current, patch, this.clock());
+    this.db.prepare(`UPDATE global_settings SET locale=?,theme=?,timezone=?,retention=?,provider_defaults=?,client_defaults=?,updated_at=? WHERE id=1`).run(
+      next.locale, next.theme, next.timezone, JSON.stringify(next.retention),
+      JSON.stringify(next.providerDefaults), JSON.stringify(next.clientDefaults), next.updatedAt,
+    );
+    return this.getGlobalSettings();
   }
 
   listClients(profileId: string): Client[] {

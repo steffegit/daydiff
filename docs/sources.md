@@ -28,7 +28,7 @@ Issue catalog CSV is imported via `--type issue-catalog` / UI Sources; it is sto
 
 ## Provider registry
 
-`src/providers/` defines the agent provider catalog used by onboarding and **Sources & policy → Providers**. Each provider records its id, label, brand icon key, description, candidate local locations, availability-only detection, reader status, and explicit manual-import fallback. Detection only checks path availability (`statSync`) and never reads content. Cloud-only chats are never claimed as accessible.
+`src/providers/` defines the agent provider catalog used by onboarding and **Settings → Providers**. Each provider records its id, label, brand icon key, description, candidate local locations, availability-only detection, reader status, and explicit manual-import fallback. Detection only checks path availability (`statSync`) and never reads content. Cloud-only chats are never claimed as accessible.
 
 | Provider | Local candidate locations | Reader status |
 |---|---|---|

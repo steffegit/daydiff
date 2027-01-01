@@ -20,7 +20,7 @@ export JIRA_TIMEOUT_MS="15000"       # optional
 
 ## Connection verification
 
-`daydiff jira verify --profile work` (or UI → Sources & policy → Jira delivery → Verify connection) calls:
+`daydiff jira verify --profile work` (or UI → Settings → Jira delivery → Verify connection) calls:
 
 | REST v3 endpoint | Checks |
 |---|---|

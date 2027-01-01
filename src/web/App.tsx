@@ -1,22 +1,35 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Evidence, Locale, Profile, ReviewState } from '../contracts.js';
+import type {
+  Evidence, GlobalSettings, GlobalSettingsPatch, Locale, Profile, ReviewState, ThemePreference,
+} from '../contracts.js';
 import { ActivityPanel } from './ActivityPanel.js';
 import { api, hasToken } from './api.js';
 import {
-  ChevronLeftIcon, ChevronRightIcon, LogoMark, MoonIcon, OutputIcon, ReviewIcon, SettingsIcon, SunIcon, UndoIcon,
+  ChevronLeftIcon, ChevronRightIcon, GearIcon, LogoMark, MoonIcon, OutputIcon, ReviewIcon, SunIcon, UndoIcon,
 } from './Icons.js';
 import { I18nProvider, LOCALES, useI18n } from './i18n.js';
 import { Onboarding } from './Onboarding.js';
 import { OutputPanel } from './OutputPanel.js';
-import { SourcesModal } from './SourcesModal.js';
+import { SettingsDialog } from './settings/SettingsDialog.js';
 import { ThreadPanel } from './ThreadPanel.js';
 import { WorkContextBar } from './work/WorkContextBar.js';
 import { addCalendarDays, formatDateLabel, formatDuration, formatLocal } from './time.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCALE_KEY = 'daydiff.locale';
+const THEME_KEY = 'daydiff.theme';
 type View = 'review' | 'output';
-type Theme = 'dark' | 'light';
+type Theme = ThemePreference;
+
+const FALLBACK_SETTINGS: GlobalSettings = {
+  schemaVersion: '1.0.0', locale: 'en', theme: 'dark', timezone: null,
+  retention: { cutoff: null }, providerDefaults: {}, clientDefaults: {}, updatedAt: '',
+};
+
+function resolvedTheme(theme: Theme): 'dark' | 'light' {
+  if (theme !== 'system') return theme;
+  try { return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; } catch { return 'dark'; }
+}
 
 function storedLocale(): Locale {
   try { return window.localStorage.getItem(LOCALE_KEY) === 'ro' ? 'ro' : 'en'; } catch { return 'en'; }
@@ -49,11 +62,31 @@ function AppWorkspace() {
   const [toast, setToast] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [view, setView] = useState<View>('review');
-  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'));
+  const [settings, setSettings] = useState<GlobalSettings>(FALLBACK_SETTINGS);
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      const stored = window.localStorage.getItem(THEME_KEY);
+      if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+    } catch { /* storage may be unavailable */ }
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  });
+
+  const updateGlobalSettings = useCallback(async (patch: GlobalSettingsPatch): Promise<GlobalSettings> => {
+    const next = await api<GlobalSettings>('/api/settings', { method: 'PATCH', body: patch });
+    setSettings(next);
+    return next;
+  }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    window.localStorage.setItem('daydiff.theme', theme);
+    const resolved = resolvedTheme(theme);
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.dataset.themePreference = theme;
+    try { window.localStorage.setItem(THEME_KEY, theme); } catch { /* storage may be unavailable */ }
+    if (theme !== 'system' || typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia('(prefers-color-scheme: light)');
+    const listener = (): void => { document.documentElement.dataset.theme = media.matches ? 'light' : 'dark'; };
+    media.addEventListener?.('change', listener);
+    return () => media.removeEventListener?.('change', listener);
   }, [theme]);
 
   useEffect(() => {
@@ -61,6 +94,32 @@ function AppWorkspace() {
     const timer = window.setTimeout(() => setToast(''), 4200);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key === ',' && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        setModalOpen(true);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  useEffect(() => {
+    if (!hasToken()) return;
+    void api<GlobalSettings>('/api/settings').then((loaded) => {
+      setSettings(loaded);
+      let storedLocale: string | null = null;
+      let storedTheme: string | null = null;
+      try {
+        storedLocale = window.localStorage.getItem(LOCALE_KEY);
+        storedTheme = window.localStorage.getItem(THEME_KEY);
+      } catch { /* storage may be unavailable */ }
+      if (!storedLocale && loaded.locale !== 'en') setLocale(loaded.locale);
+      if (!storedTheme && loaded.theme !== 'dark') setTheme(loaded.theme);
+    }).catch(() => undefined);
+  }, [setLocale]);
 
   const applyState = useCallback((next: ReviewState): void => {
     setState(next);
@@ -79,8 +138,14 @@ function AppWorkspace() {
 
   const changeLocale = (next: Locale): void => {
     setLocale(next);
+    void updateGlobalSettings({ locale: next }).catch(() => undefined);
     if (!state) return;
     void api(`/api/profile/${state.profile.id}`, { method: 'PATCH', body: { locale: next } }).catch(() => undefined);
+  };
+
+  const changeTheme = (next: Theme): void => {
+    setTheme(next);
+    void updateGlobalSettings({ theme: next }).catch(() => undefined);
   };
 
   const kindLabel = (kind: Profile['kind']): string => t(kind === 'work' ? 'onboarding.kind.work' : kind === 'client' ? 'onboarding.kind.client' : 'onboarding.kind.personal');
@@ -182,6 +247,13 @@ function AppWorkspace() {
       applyState(next);
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.refresh')); }
     finally { setBusy(false); }
+  };
+
+  const changeTimezone = async (nextTimezone: string): Promise<void> => {
+    if (!state) return;
+    await api(`/api/profile/${encodeURIComponent(state.profile.id)}`, { method: 'PATCH', body: { timezone: nextTimezone } });
+    await updateGlobalSettings({ timezone: nextTimezone });
+    await reloadCurrent();
   };
 
   const changeWorkFilter = async (changes: { clientId: string | null; projectId: string | null }): Promise<void> => {
@@ -310,8 +382,8 @@ function AppWorkspace() {
 
           <p className="nav-label nav-label-spaced">{t('nav.manage')}</p>
           <button type="button" className="nav-item" onClick={() => setModalOpen(true)}>
-            <SettingsIcon />
-            <span>{t('nav.sourcesPolicy')}</span>
+            <GearIcon />
+            <span>{t('settings.title')}</span>
             <span className={`nav-status-dot ${unreadable > 0 ? 'is-warn' : 'is-ok'}`} aria-hidden="true" />
           </button>
         </nav>
@@ -324,9 +396,14 @@ function AppWorkspace() {
               <span>{t('nav.localNote')}</span>
             </div>
           </div>
-          <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}>
-            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-            <span>{theme === 'dark' ? t('nav.lightMode') : t('nav.darkMode')}</span>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => changeTheme(resolvedTheme(theme) === 'dark' ? 'light' : 'dark')}
+            aria-label={t('nav.switchTheme', { mode: t(resolvedTheme(theme) === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}
+          >
+            {resolvedTheme(theme) === 'dark' ? <SunIcon /> : <MoonIcon />}
+            <span>{resolvedTheme(theme) === 'dark' ? t('nav.lightMode') : t('nav.darkMode')}</span>
           </button>
         </div>
       </aside>
@@ -404,8 +481,20 @@ function AppWorkspace() {
       </div>
 
       {modalOpen && (
-        <SourcesModal state={state} onClose={() => setModalOpen(false)} onChanged={reloadCurrent}
-          onPurged={async () => { await loadProfiles(); }} onError={setError} onToast={setToast} />
+        <SettingsDialog
+          state={state}
+          settings={settings}
+          theme={theme}
+          onClose={() => setModalOpen(false)}
+          onSettingsChange={updateGlobalSettings}
+          onLocaleChange={changeLocale}
+          onThemeChange={changeTheme}
+          onTimezoneChange={changeTimezone}
+          onChanged={reloadCurrent}
+          onPurged={async () => { await loadProfiles(); }}
+          onError={setError}
+          onToast={setToast}
+        />
       )}
     </div>
   );

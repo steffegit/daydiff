@@ -11,8 +11,8 @@ test('client and project selectors filter work, show client badges, and expose a
   await expect(projectFilter).toBeVisible();
   expect(await clientFilter.locator('option').allTextContents()).toEqual(['All clients', 'Internal', 'Northwind']);
 
-  const cardWith = (title: string) => page.locator('.activity-card').filter({ has: page.locator('h3', { hasText: title }) });
-  const portal = cardWith('Drafted the customer portal validation rules');
+  const cardWith = (title: string | RegExp) => page.locator('.activity-card').filter({ has: page.locator('h3', { hasText: title }) });
+  const portal = cardWith(/customer portal validation rules/);
   await expect(portal.locator('.client-chip')).toContainText('Northwind');
   await expect(cardWith('Investigated the failed invoice export').locator('.client-chip')).toContainText('Internal');
 

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
   type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Client, type Evidence,
-  type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind, type Project,
+  type GlobalSettings, type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind, type Project,
   type ProviderCatalogResponse, type ProviderId, type ProviderImportResult, type ProviderPreview,
   type ProviderStatus, type ReportResult, type ReviewExclusion, type ReviewExclusionKind, type ReviewState,
   type Source, type SourceType, type TimeEntry, type TimeSummary, type WorklogDraft, type WorkMode,
@@ -84,6 +84,9 @@ export class DaydiffService {
 
   storageStats(): StorageStats { return databaseStorageStats(this.db, this.dbPath); }
   compactStorage(vacuum = false): ReturnType<typeof compactDatabase> { return compactDatabase(this.db, this.dbPath, { vacuum }); }
+
+  settings(): GlobalSettings { return this.repo.getGlobalSettings(); }
+  updateSettings(patch: unknown): GlobalSettings { return this.repo.updateGlobalSettings(patch); }
 
   initProfile(input: {
     id: string; name?: string; kind?: ProfileKind; locale?: Locale; timezone: string;
