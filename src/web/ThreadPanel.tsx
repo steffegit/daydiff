@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { Evidence, ReviewState } from '../contracts.js';
+import { useI18n } from './i18n.js';
 import { formatLocal } from './time.js';
 
 interface Props {
@@ -12,12 +13,10 @@ interface Props {
   onDelete: (evidenceId: string) => void;
 }
 
-const SOURCE_LABEL: Record<string, string> = {
-  'claude-code': 'Claude Code', codex: 'Codex', text: 'Note', 'activity-csv': 'Activity CSV',
-  'calendar-csv': 'Calendar', git: 'Git', manual: 'Manual', 'issue-catalog': 'Issue catalog',
-};
 
 export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle, onTogglePart, onDelete }: Props) {
+  const { t, locale } = useI18n();
+  const sourceLabel = (type: string | undefined): string => type ? t(`source.type.${type}` as 'source.type.text') : t('threads.sourceFallback');
   const [filter, setFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -81,40 +80,40 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
     <section className="panel threads-panel" aria-labelledby="threads-heading">
       <div className="panel-heading">
         <div>
-          <p className="step-label">Sources</p>
-          <h2 id="threads-heading">Evidence</h2>
+          <p className="step-label">{t('threads.step')}</p>
+          <h2 id="threads-heading">{t('threads.title')}</h2>
         </div>
-        <span className="count-chip" aria-label={`${selectedIds.size} selected`}>{selectedIds.size} selected</span>
+        <span className="count-chip" aria-label={t('threads.selectedAria', { count: selectedIds.size })}>{t('threads.selected', { count: selectedIds.size })}</span>
       </div>
       <div className="evidence-toolbar">
         <div className="filter-row">
-          <label className="visually-hidden" htmlFor="thread-search">Search evidence</label>
-          <input id="thread-search" className="search-input" type="search" placeholder="Search evidence" value={filter} onChange={(event) => setFilter(event.target.value)} />
-          <label className="visually-hidden" htmlFor="source-filter">Source type</label>
+          <label className="visually-hidden" htmlFor="thread-search">{t('threads.search')}</label>
+          <input id="thread-search" className="search-input" type="search" placeholder={t('threads.search')} value={filter} onChange={(event) => setFilter(event.target.value)} />
+          <label className="visually-hidden" htmlFor="source-filter">{t('threads.sourceType')}</label>
           <select id="source-filter" className="source-filter" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}>
-            <option value="all">All sources</option>
-            {sourceTypes.map((type) => <option key={type} value={type}>{SOURCE_LABEL[type] ?? type}</option>)}
+            <option value="all">{t('threads.allSources')}</option>
+            {sourceTypes.map((type) => <option key={type} value={type}>{sourceLabel(type)}</option>)}
           </select>
         </div>
         <div className="select-actions">
           <button type="button" className="text-button" disabled={busy || selectable.length === 0}
             onClick={() => selectable.forEach((evidence) => { if (!selectedIds.has(evidence.id)) onToggle(evidence.id, true); })}>
-            Select all in filter ({selectable.length})
+            {t('threads.selectAll', { count: selectable.length })}
           </button>
           <button type="button" className="text-button" disabled={busy || selectedIds.size === 0} onClick={() => {
             [...selectedIds].forEach((id) => onToggle(id, false));
-          }}>Clear selection</button>
+          }}>{t('threads.clearSelection')}</button>
         </div>
         <details className="helper-note">
-          <summary>Keyboard &amp; exclusions</summary>
-          <p className="micro-copy">Use ↑ and ↓ to move between threads. Pinned exclusions are never selected by “Select all”.</p>
+          <summary>{t('threads.helperSummary')}</summary>
+          <p className="micro-copy">{t('threads.helperText')}</p>
         </details>
       </div>
-      <div className="thread-list" role="region" aria-label="Evidence list" ref={listRef} onKeyDown={onKeyDown} tabIndex={-1}>
+      <div className="thread-list" role="region" aria-label={t('threads.listAria')} ref={listRef} onKeyDown={onKeyDown} tabIndex={-1}>
         {visible.length === 0 && (
           <div className="empty-state">
-            <strong>No evidence in this window.</strong>
-            <p>Change the date, clear the filter, or import notes and local sources.</p>
+            <strong>{t('threads.emptyTitle')}</strong>
+            <p>{t('threads.emptyBody')}</p>
           </div>
         )}
         {visible.map((evidence) => {
@@ -135,35 +134,35 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
               }}>
               <div className="thread-topline">
                 <label className="check-label">
-                  <input type="checkbox" aria-label={`Select ${evidence.title}`} checked={checked} disabled={pinned || busy}
+                  <input type="checkbox" aria-label={t('threads.selectAria', { title: evidence.title })} checked={checked} disabled={pinned || busy}
                     onChange={(event) => onToggle(evidence.id, event.target.checked)} />
-                  <span className="source-badge">{SOURCE_LABEL[source?.type ?? ''] ?? source?.type ?? 'Source'}</span>
+                  <span className="source-badge">{sourceLabel(source?.type)}</span>
                 </label>
-                <time dateTime={evidence.timestamp}>{formatLocal(evidence.timestamp, state.profile.timezone)}</time>
+                <time dateTime={evidence.timestamp}>{formatLocal(evidence.timestamp, state.profile.timezone, locale)}</time>
               </div>
               <h3>{evidence.title}</h3>
               <p className="thread-excerpt">{evidence.excerpt}</p>
               <div className="thread-meta">
                 {evidence.project && <span>{evidence.project}</span>}
                 {evidence.issue && <span className="issue-chip">{evidence.issue}</span>}
-                {pinned && <span className="pinned-label">Pinned exclusion · personal / hidden</span>}
-                {source?.hidden && <span className="pinned-label">Hidden source</span>}
+                {pinned && <span className="pinned-label">{t('threads.pinned')}</span>}
+                {source?.hidden && <span className="pinned-label">{t('threads.hidden')}</span>}
               </div>
               <div className="thread-actions">
                 <button type="button" className="text-button thread-inspect" onClick={() => toggleExpanded(evidence.id)} aria-expanded={isOpen}>
-                  {isOpen ? 'Hide evidence' : `Inspect ${parts.length || 1} snippet${parts.length === 1 ? '' : 's'}`}
+                  {isOpen ? t('threads.hideEvidence') : t((parts.length || 1) === 1 ? 'threads.inspectOne' : 'threads.inspectMany', { count: parts.length || 1 })}
                 </button>
                 <details className="thread-more">
-                  <summary>More</summary>
+                  <summary>{t('common.more')}</summary>
                   <div className="thread-more-actions">
-                    <button type="button" className="text-button" onClick={() => { void inspect(evidence.id); }}>Check source</button>
-                    <button type="button" className="text-button danger" disabled={busy} onClick={() => onDelete(evidence.id)}>Delete</button>
+                    <button type="button" className="text-button" onClick={() => { void inspect(evidence.id); }}>{t('threads.checkSource')}</button>
+                    <button type="button" className="text-button danger" disabled={busy} onClick={() => onDelete(evidence.id)}>{t('common.delete')}</button>
                   </div>
                 </details>
               </div>
               {isOpen && (
                 <div className="evidence-detail">
-                  <p className="native-ref">Native ref: <code>{evidence.locator}</code></p>
+                  <p className="native-ref">{t('threads.nativeRef')} <code>{evidence.locator}</code></p>
                   {parts.length === 0 && <p className="snippet">{evidence.excerpt}</p>}
                   {parts.map((part) => {
                     const partChecked = allowedParts === undefined ? true : allowedParts.includes(part.id);
@@ -172,17 +171,17 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
                         <input type="checkbox" checked={checked && partChecked} disabled={pinned || busy}
                           onChange={(event) => onTogglePart(evidence, part.id, event.target.checked)} />
                         <span>
-                          <span className="snippet-meta">{part.actor} · {formatLocal(part.timestamp, state.profile.timezone)}</span>
+                          <span className="snippet-meta">{part.actor} · {formatLocal(part.timestamp, state.profile.timezone, locale)}</span>
                           <span className="snippet">{part.text}</span>
                         </span>
                       </label>
                     );
                   })}
-                  {inspectState === 'loading' && <p className="micro-copy">Re-reading the authorized original…</p>}
-                  {inspectState === 'error' && <p className="error-inline">Original is unavailable; the stored redacted excerpt is shown instead.</p>}
+                  {inspectState === 'loading' && <p className="micro-copy">{t('threads.readingOriginal')}</p>}
+                  {inspectState === 'error' && <p className="error-inline">{t('threads.originalUnavailable')}</p>}
                   {inspectState && inspectState !== 'loading' && inspectState !== 'error' && (
                     <div className="source-read">
-                      <strong>Original re-read (redacted preview)</strong>
+                      <strong>{t('threads.originalPreview')}</strong>
                       <p>{inspectState.excerpt}</p>
                       <code>{inspectState.locator}</code>
                     </div>

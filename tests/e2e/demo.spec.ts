@@ -65,17 +65,20 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(preview).not.toContainText('Personal planning');
   await expect(page.locator('.preview-meta')).toContainText('Saved locally');
 
-  // Romanian, then optional no-diacritics setting.
-  await page.locator('.language-toggle').getByRole('button', { name: 'RO' }).click();
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  // Romanian, then optional no-diacritics setting. The dropdown localizes both UI and outputs.
+  const language = page.locator('.language-select select');
+  await language.selectOption('ro');
+  await expect(page.locator('.side-nav')).toContainText('Revizuire');
+  await page.getByRole('button', { name: 'Generează previzualizarea' }).click();
   await expect(preview).toContainText('Actualizare zilnică');
-  await page.getByLabel('Romanian without diacritics').check();
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await page.locator('.output-controls input[type=checkbox]').check();
+  await page.getByRole('button', { name: 'Generează previzualizarea' }).click();
   await expect(preview).toContainText('Actualizare zilnica');
   await expect(preview).toContainText('Mai trebuie sa verific remedierea exportului.');
 
   // Jira drafts: local only, two drafts, 135 minutes, same issue keys and no network.
-  await page.locator('.language-toggle').getByRole('button', { name: 'EN' }).click();
+  await language.selectOption('en');
+  await expect(page.locator('.side-nav')).toContainText('Review');
   await openOutput(page);
   await page.getByRole('tab', { name: 'Jira worklog drafts' }).click();
   await page.getByRole('button', { name: 'Generate preview' }).click();
@@ -247,13 +250,34 @@ test('mobile layout keeps review and output usable without horizontal overflow',
   await expect(dialog).toBeHidden();
 });
 
+test('language dropdown localizes the full UI in Romanian and persists across reload', async ({ page }) => {
+  await page.goto(ROUTE);
+  const language = page.locator('.language-select select');
+  await expect(language).toHaveValue('en');
+  await language.selectOption('ro');
+  await expect(page.locator('.side-nav')).toContainText('Revizuire');
+  await expect(page.locator('.side-nav')).toContainText('Surse și politici');
+  await expect(page.locator('.activities-panel')).toContainText('Revizuirea zilei');
+  await expect(page.locator('.activities-panel')).toContainText('Timp confirmat');
+  await expect(page.locator('.threads-panel')).toContainText('Dovezi');
+  await expect(page.getByRole('button', { name: 'Anulează' })).toBeVisible();
+  await page.locator('.side-nav .nav-item').filter({ hasText: 'Rezultat' }).click();
+  await expect(page.locator('.output-panel')).toContainText('Pregătește rezultatul');
+  await expect(page.getByRole('tab', { name: 'Actualizare zilnică' })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.language-select select')).toHaveValue('ro');
+  await expect(page.locator('.side-nav')).toContainText('Revizuire');
+  await page.locator('.language-select select').selectOption('en');
+  await expect(page.locator('.side-nav')).toContainText('Review');
+});
+
 test('dark mode is the default and the theme toggle persists', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+  await page.locator('.theme-toggle').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await page.locator('.theme-toggle').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });

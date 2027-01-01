@@ -1,16 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Allocation, Audience, Locale, OutputFormat, ReportResult, ReviewState } from '../contracts.js';
 import { api } from './api.js';
+import { useI18n, type TranslationKey } from './i18n.js';
 import { downloadText, formatDuration } from './time.js';
 
-const AUDIENCES: Array<{ value: Audience; label: string; hint: string }> = [
-  { value: 'daily', label: 'Daily update', hint: 'Outcomes, next steps and blockers. No times or rates.' },
-  { value: 'weekly', label: 'Weekly review', hint: 'Key achievements with evidence references.' },
-  { value: 'handover', label: 'Shift handover', hint: 'Current state, attempted actions and owners.' },
-  { value: 'client', label: 'Client update', hint: 'Client-safe progress only. No costs or other clients.' },
-  { value: 'worklog', label: 'Jira worklog drafts', hint: 'Local Jira drafts only. Nothing is sent.' },
-  { value: 'allocation', label: 'Finance allocation', hint: 'Pending-review rows, policy reasons and estimated costs.' },
-];
+const AUDIENCES: Audience[] = ['daily', 'weekly', 'handover', 'client', 'worklog', 'allocation'];
 
 const FORMAT_LABEL: Record<OutputFormat, string> = { markdown: 'Markdown', json: 'JSON', csv: 'CSV' };
 
@@ -25,6 +19,7 @@ interface Props {
 }
 
 export function OutputPanel({ state, locale, selectionId, busy, onChanged, onError, onToast }: Props) {
+  const { t } = useI18n();
   const [audience, setAudience] = useState<Audience>('daily');
   const [format, setFormat] = useState<OutputFormat>('markdown');
   const [report, setReport] = useState<ReportResult | null>(null);
@@ -67,10 +62,10 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
       });
       setReport(result);
       if (audience === 'allocation') await loadAllocations();
-      onToast('Preview generated and saved locally. Nothing was sent externally.');
+      onToast(t('output.generatedToast'));
       return result;
     } catch (error) {
-      onError(error instanceof Error ? error.message : 'Could not generate preview');
+      onError(error instanceof Error ? error.message : t('output.generateError'));
       return null;
     } finally { setGenerating(false); }
   };
@@ -78,9 +73,9 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
   const finalize = async (): Promise<void> => {
     try {
       await api('/api/finalize', { method: 'POST', body: { profileId: state.profile.id, selectionId } });
-      onToast('Daily checkpoint finalized. Drafting alone never advances it.');
+      onToast(t('output.finalizedToast'));
       await onChanged();
-    } catch (error) { onError(error instanceof Error ? error.message : 'Could not finalize daily'); }
+    } catch (error) { onError(error instanceof Error ? error.message : t('output.finalizeError')); }
   };
 
   const openSplit = (allocation: Allocation): void => {
@@ -93,8 +88,8 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
   const submitSplit = async (allocation: Allocation): Promise<void> => {
     const a = Number(splitA.seconds);
     const b = Number(splitB.seconds);
-    if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0) { onError('Split seconds must be positive whole numbers'); return; }
-    if (a + b !== allocation.seconds) { onError(`Split lines must reconcile exactly: ${a + b} ≠ ${allocation.seconds} seconds`); return; }
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0) { onError(t('output.splitErrorPositive')); return; }
+    if (a + b !== allocation.seconds) { onError(t('output.splitErrorReconcile', { sum: a + b, total: allocation.seconds })); return; }
     try {
       await api(`/api/allocation/${allocation.id}/split`, {
         method: 'POST', body: {
@@ -107,16 +102,17 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
       setSplitId(null);
       await loadAllocations();
       if (report?.audience === 'allocation') await generate();
-      onToast('Allocation line split; seconds reconcile exactly.');
-    } catch (error) { onError(error instanceof Error ? error.message : 'Could not split allocation'); }
+      onToast(t('output.splitToast'));
+    } catch (error) { onError(error instanceof Error ? error.message : t('output.splitError')); }
   };
 
   const extension = format === 'markdown' ? 'md' : format;
   const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : 'text/markdown';
-  const selectedAudience = AUDIENCES.find((item) => item.value === audience);
+  const audienceLabel = (value: Audience): string => t(`output.audience.${value}.label` as TranslationKey);
+  const audienceHint = (value: Audience): string => t(`output.audience.${value}.hint` as TranslationKey);
   const totalsByCurrency = new Map<string, { seconds: number; cost: number; missing: number }>();
   for (const allocation of allocations) {
-    const key = allocation.currency ?? 'Unknown currency';
+    const key = allocation.currency ?? t('output.unknownCurrency');
     const current = totalsByCurrency.get(key) ?? { seconds: 0, cost: 0, missing: 0 };
     current.seconds += allocation.seconds;
     if (allocation.estimatedCost === null) current.missing += 1; else current.cost += Number(allocation.estimatedCost);
@@ -127,93 +123,93 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
     <section className="panel output-panel" aria-labelledby="output-heading">
       <div className="panel-heading output-header">
         <div>
-          <p className="step-label">Output</p>
-          <h2 id="output-heading">Prepare output</h2>
+          <p className="step-label">{t('output.step')}</p>
+          <h2 id="output-heading">{t('output.heading')}</h2>
         </div>
         <span className="count-chip">{locale.toUpperCase()} · {format}</span>
       </div>
       <div className="output-tabs">
-        <div className="audience-tabs" role="tablist" aria-label="Report audience">
+        <div className="audience-tabs" role="tablist" aria-label={t('output.audienceAria')}>
           {AUDIENCES.map((item) => (
-            <button key={item.value} type="button" role="tab" aria-selected={audience === item.value}
-              className={`audience-tab ${audience === item.value ? 'is-active' : ''}`} onClick={() => setAudience(item.value)}>
-              {item.label}
+            <button key={item} type="button" role="tab" aria-selected={audience === item}
+              className={`audience-tab ${audience === item ? 'is-active' : ''}`} onClick={() => setAudience(item)}>
+              {audienceLabel(item)}
             </button>
           ))}
         </div>
-        <p className="audience-hint">{selectedAudience?.hint}</p>
+        <p className="audience-hint">{audienceHint(audience)}</p>
       </div>
       <div className="output-controls output-toolbar">
-        <label>Format
+        <label>{t('output.format')}
           <select value={format} onChange={(event) => setFormat(event.target.value as OutputFormat)}>
             {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <option key={value} value={value}>{FORMAT_LABEL[value]}</option>)}
           </select>
         </label>
         <label className="inline-check">
-          <input type="checkbox" checked={noDiacritics} onChange={(event) => setNoDiacritics(event.target.checked)} /> Romanian without diacritics
+          <input type="checkbox" checked={noDiacritics} onChange={(event) => setNoDiacritics(event.target.checked)} /> {t('output.noDiacritics')}
         </label>
         <button type="button" className="primary-button" disabled={generating || busy} onClick={() => { void generate(); }}>
-          {generating ? 'Generating…' : 'Generate preview'}
+          {generating ? t('output.generating') : t('output.generate')}
         </button>
       </div>
-      <p className="privacy-note">Local only. Nothing leaves this device; edits mark previews stale.</p>
+      <p className="privacy-note">{t('output.privacyNote')}</p>
 
       {report && (
         <div className="preview-block">
           <div className="preview-meta">
             <div>
-              <strong>{report.stale ? 'Stale preview' : 'Saved locally'}</strong>
+              <strong>{report.stale ? t('output.stale') : t('output.saved')}</strong>
               <span>{report.audience} · {report.locale} · {report.format} · {report.id}</span>
             </div>
             <div className="preview-actions">
-              <button type="button" className="text-button" onClick={() => { void navigator.clipboard?.writeText(report.content); onToast('Copied to clipboard.'); }}>Copy</button>
-              <button type="button" className="text-button" onClick={() => downloadText(`daydiff-${report.audience}-${report.locale}.${report.format === 'markdown' ? 'md' : report.format}`, report.content, mime)}>Download</button>
+              <button type="button" className="text-button" onClick={() => { void navigator.clipboard?.writeText(report.content); onToast(t('output.copyToast')); }}>{t('common.copy')}</button>
+              <button type="button" className="text-button" onClick={() => downloadText(`daydiff-${report.audience}-${report.locale}.${report.format === 'markdown' ? 'md' : report.format}`, report.content, mime)}>{t('common.download')}</button>
             </div>
           </div>
-          {report.stale && <p className="stale-banner" role="alert">Underlying review data changed. Regenerate before sharing or exporting.</p>}
+          {report.stale && <p className="stale-banner" role="alert">{t('output.staleBanner')}</p>}
           {report.warnings.length > 0 && <ul className="report-warnings">{report.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-          <pre className="report-preview" tabIndex={0} aria-label="Generated output preview">{report.content}</pre>
+          <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>
         </div>
       )}
-      {!report && <div className="empty-state preview-empty"><strong>No preview yet.</strong><p>Choose an audience, then generate a preview.</p></div>}
+      {!report && <div className="empty-state preview-empty"><strong>{t('output.emptyTitle')}</strong><p>{t('output.emptyBody')}</p></div>}
 
       {audience === 'allocation' && (
         <div className="allocation-panel">
-          <h3>Allocation lines</h3>
-          <p className="micro-copy">Rows stay PENDING_REVIEW with blank approval. Split lines only when seconds reconcile.</p>
-          {allocations.length === 0 && <p className="micro-copy">No confirmed time to allocate.</p>}
+          <h3>{t('output.allocationLines')}</h3>
+          <p className="micro-copy">{t('output.allocationNote')}</p>
+          {allocations.length === 0 && <p className="micro-copy">{t('output.noConfirmedTime')}</p>}
           <div className="allocation-list">
             {allocations.map((allocation) => (
               <div key={allocation.id} className={`allocation-row ${allocation.parentId ? 'is-child' : ''}`}>
                 <div className="allocation-main">
-                  <strong>{allocation.project ?? 'Unknown project'} {allocation.issue ? `· ${allocation.issue}` : '· unmatched'}</strong>
-                  <span>{formatDuration(allocation.seconds)} · {allocation.costCenter ?? 'no cost center'} · {allocation.budgetCategory ?? 'no budget category'}</span>
+                  <strong>{allocation.project ?? t('output.unknownProject')} {allocation.issue ? `· ${allocation.issue}` : t('output.unmatched')}</strong>
+                  <span>{formatDuration(allocation.seconds, locale)} · {allocation.costCenter ?? t('output.noCostCenter')} · {allocation.budgetCategory ?? t('output.noBudgetCategory')}</span>
                   <span className={`suggestion suggestion-${allocation.suggestion.toLowerCase()}`}>{allocation.suggestion}</span>
-                  <span>{allocation.estimatedCost !== null ? `${allocation.estimatedCost} ${allocation.currency ?? ''}` : 'Cost unknown (missing rate/currency)'}</span>
-                  <span className="policy-ref">{allocation.policyVersion ? `Policy ${allocation.policyVersion}` : 'No policy'} · {allocation.reviewState} · approved: blank</span>
+                  <span>{allocation.estimatedCost !== null ? `${allocation.estimatedCost} ${allocation.currency ?? ''}` : t('output.costUnknown')}</span>
+                  <span className="policy-ref">{allocation.policyVersion ? t('output.policyVersion', { version: allocation.policyVersion }) : t('output.noPolicy')} · {allocation.reviewState} · {t('output.approvedBlank')}</span>
                   <p className="rationale">{allocation.rationale}</p>
                 </div>
                 {!allocation.parentId && allocation.seconds >= 2 && splitId !== allocation.id && (
-                  <button type="button" className="text-button" onClick={() => openSplit(allocation)}>Split line</button>
+                  <button type="button" className="text-button" onClick={() => openSplit(allocation)}>{t('output.splitLine')}</button>
                 )}
                 {splitId === allocation.id && (
                   <form className="split-allocation-form" onSubmit={(event) => { event.preventDefault(); void submitSplit(allocation); }}>
                     <fieldset>
-                      <legend>Line 1</legend>
-                      <label>Seconds<input type="number" value={splitA.seconds} onChange={(event) => setSplitA({ ...splitA, seconds: event.target.value })} /></label>
-                      <label>Phase<input value={splitA.phase} onChange={(event) => setSplitA({ ...splitA, phase: event.target.value })} /></label>
-                      <label>Work type<input value={splitA.workType} onChange={(event) => setSplitA({ ...splitA, workType: event.target.value })} /></label>
+                      <legend>{t('output.line1')}</legend>
+                      <label>{t('output.seconds')}<input type="number" value={splitA.seconds} onChange={(event) => setSplitA({ ...splitA, seconds: event.target.value })} /></label>
+                      <label>{t('output.phase')}<input value={splitA.phase} onChange={(event) => setSplitA({ ...splitA, phase: event.target.value })} /></label>
+                      <label>{t('output.workType')}<input value={splitA.workType} onChange={(event) => setSplitA({ ...splitA, workType: event.target.value })} /></label>
                     </fieldset>
                     <fieldset>
-                      <legend>Line 2</legend>
-                      <label>Seconds<input type="number" value={splitB.seconds} onChange={(event) => setSplitB({ ...splitB, seconds: event.target.value })} /></label>
-                      <label>Phase<input value={splitB.phase} onChange={(event) => setSplitB({ ...splitB, phase: event.target.value })} /></label>
-                      <label>Work type<input value={splitB.workType} onChange={(event) => setSplitB({ ...splitB, workType: event.target.value })} /></label>
+                      <legend>{t('output.line2')}</legend>
+                      <label>{t('output.seconds')}<input type="number" value={splitB.seconds} onChange={(event) => setSplitB({ ...splitB, seconds: event.target.value })} /></label>
+                      <label>{t('output.phase')}<input value={splitB.phase} onChange={(event) => setSplitB({ ...splitB, phase: event.target.value })} /></label>
+                      <label>{t('output.workType')}<input value={splitB.workType} onChange={(event) => setSplitB({ ...splitB, workType: event.target.value })} /></label>
                     </fieldset>
-                    <p className="micro-copy">Reconciles {Number(splitA.seconds) + Number(splitB.seconds)} / {allocation.seconds} seconds</p>
+                    <p className="micro-copy">{t('output.reconciles', { sum: Number(splitA.seconds) + Number(splitB.seconds), total: allocation.seconds })}</p>
                     <div className="form-actions">
-                      <button type="submit" className="secondary-button">Apply split</button>
-                      <button type="button" className="text-button" onClick={() => setSplitId(null)}>Cancel</button>
+                      <button type="submit" className="secondary-button">{t('output.applySplit')}</button>
+                      <button type="button" className="text-button" onClick={() => setSplitId(null)}>{t('common.cancel')}</button>
                     </div>
                   </form>
                 )}
@@ -223,7 +219,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
           {totalsByCurrency.size > 0 && (
             <div className="currency-totals">
               {[...totalsByCurrency.entries()].map(([currency, total]) => (
-                <span key={currency}><strong>{currency}</strong> {total.missing > 0 ? `unknown (${total.missing} missing rate)` : total.cost.toFixed(2)} · {formatDuration(total.seconds)}</span>
+                <span key={currency}><strong>{currency}</strong> {total.missing > 0 ? t('output.unknownMissingRate', { count: total.missing }) : total.cost.toFixed(2)} · {formatDuration(total.seconds, locale)}</span>
               ))}
             </div>
           )}
@@ -232,14 +228,14 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
 
       <div className="checkpoint-box">
         <div>
-          <strong>Daily checkpoint</strong>
-          <p>{state.profile.checkpoint ? `Last finalized: ${state.profile.checkpoint}` : 'Not finalized yet. Suggested day uses the previous working day.'}</p>
+          <strong>{t('output.checkpoint')}</strong>
+          <p>{state.profile.checkpoint ? t('output.lastFinalized', { time: state.profile.checkpoint }) : t('output.notFinalized')}</p>
         </div>
         <button type="button" className="secondary-button" disabled={busy || generating} onClick={() => { void finalize(); }}>
-          Finalize daily checkpoint
+          {t('output.finalize')}
         </button>
       </div>
-      <p className="micro-copy">Finalizing advances the checkpoint to the end of this window. Drafting does not.</p>
+      <p className="micro-copy">{t('output.finalizeNote')}</p>
     </section>
   );
 }

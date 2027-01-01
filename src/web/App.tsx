@@ -5,6 +5,7 @@ import { api, hasToken } from './api.js';
 import {
   ChevronLeftIcon, ChevronRightIcon, LogoMark, MoonIcon, OutputIcon, ReviewIcon, SettingsIcon, SunIcon, UndoIcon,
 } from './Icons.js';
+import { I18nProvider, LOCALES, useI18n } from './i18n.js';
 import { Onboarding } from './Onboarding.js';
 import { OutputPanel } from './OutputPanel.js';
 import { SourcesModal } from './SourcesModal.js';
@@ -12,17 +13,35 @@ import { ThreadPanel } from './ThreadPanel.js';
 import { addCalendarDays, formatDateLabel, formatDuration, formatLocal } from './time.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const LOCALE_KEY = 'daydiff.locale';
 type View = 'review' | 'output';
 type Theme = 'dark' | 'light';
 
+function storedLocale(): Locale {
+  try { return window.localStorage.getItem(LOCALE_KEY) === 'ro' ? 'ro' : 'en'; } catch { return 'en'; }
+}
+
 export function App() {
+  const [locale, setLocaleState] = useState<Locale>(storedLocale);
+  const setLocale = useCallback((next: Locale): void => {
+    setLocaleState(next);
+    try { window.localStorage.setItem(LOCALE_KEY, next); } catch { /* storage may be unavailable */ }
+  }, []);
+  return (
+    <I18nProvider locale={locale} setLocale={setLocale}>
+      <AppWorkspace />
+    </I18nProvider>
+  );
+}
+
+function AppWorkspace() {
+  const { t, locale, setLocale } = useI18n();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [profileId, setProfileId] = useState('');
   const [state, setState] = useState<ReviewState | null>(null);
   const [date, setDate] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectedParts, setSelectedParts] = useState<Record<string, string[]>>({});
-  const [locale, setLocale] = useState<Locale>('en');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -46,10 +65,24 @@ export function App() {
     setState(next);
     setSelectedIds(new Set(next.selection.evidenceIds));
     setSelectedParts(next.selection.evidenceParts ?? {});
-    setLocale(next.profile.locale);
     const label = DATE_RE.test(next.window.label) ? next.window.label : next.window.start.slice(0, 10);
     setDate(label);
   }, []);
+
+  useEffect(() => {
+    if (!state) return;
+    let stored: string | null = null;
+    try { stored = window.localStorage.getItem(LOCALE_KEY); } catch { /* ignore */ }
+    if (!stored && state.profile.locale !== locale) setLocale(state.profile.locale);
+  }, [state, locale, setLocale]);
+
+  const changeLocale = (next: Locale): void => {
+    setLocale(next);
+    if (!state) return;
+    void api(`/api/profile/${state.profile.id}`, { method: 'PATCH', body: { locale: next } }).catch(() => undefined);
+  };
+
+  const kindLabel = (kind: Profile['kind']): string => t(kind === 'work' ? 'onboarding.kind.work' : kind === 'client' ? 'onboarding.kind.client' : 'onboarding.kind.personal');
 
   const openProfile = useCallback(async (id: string, targetDate?: string): Promise<void> => {
     setLoading(true);
@@ -61,7 +94,7 @@ export function App() {
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(id)}&date=${encodeURIComponent(chosenDate)}`);
       setProfileId(id);
       applyState(next);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load profile'); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.profileLoad')); }
     finally { setLoading(false); }
   }, [applyState]);
 
@@ -75,7 +108,7 @@ export function App() {
       const wanted = preferred ?? params.get('profile') ?? result.profiles[0]?.id ?? '';
       const selected = result.profiles.find((profile) => profile.id === wanted) ?? result.profiles[0];
       if (selected) await openProfile(selected.id, targetDate);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load profiles'); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.profilesLoad')); }
     finally { setLoading(false); }
   }, [openProfile]);
 
@@ -96,7 +129,7 @@ export function App() {
       });
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&selectionId=${encodeURIComponent(selected.selectionId)}`);
       applyState(next);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not update selection'); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.selection')); }
     finally { setBusy(false); }
   };
 
@@ -117,14 +150,14 @@ export function App() {
 
   const deleteEvidence = async (evidenceId: string): Promise<void> => {
     if (!state) return;
-    if (!window.confirm('Delete this indexed evidence? Dependent outputs will be marked stale. Original source files are not changed.')) return;
+    if (!window.confirm(t('confirm.deleteEvidence'))) return;
     setBusy(true);
     try {
       await api(`/api/evidence/${encodeURIComponent(evidenceId)}?profileId=${encodeURIComponent(state.profile.id)}`, { method: 'DELETE' });
       const remaining = [...selectedIds].filter((id) => id !== evidenceId);
       await applySelection(remaining, selectedParts);
-      setToast('Evidence deleted from the local index. Dependent outputs are stale.');
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not delete evidence'); }
+      setToast(t('toast.evidenceDeleted'));
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.deleteEvidence')); }
     finally { setBusy(false); }
   };
 
@@ -146,7 +179,7 @@ export function App() {
       });
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&selectionId=${encodeURIComponent(selected.selectionId)}`);
       applyState(next);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not refresh review'); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.refresh')); }
     finally { setBusy(false); }
   };
 
@@ -157,7 +190,7 @@ export function App() {
     try {
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(nextDate)}`);
       applyState(next);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not change date'); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.changeDate')); }
     finally { setBusy(false); }
   };
 
@@ -167,8 +200,8 @@ export function App() {
     try {
       const result = await api<{ undone: boolean; message: string }>('/api/undo', { method: 'POST', body: { profileId: state.profile.id } });
       await reloadCurrent();
-      setToast(result.message);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not undo'); }
+      setToast(result.undone ? t('toast.undone') : t('toast.nothingToUndo'));
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.undo')); }
     finally { setBusy(false); }
   };
 
@@ -177,9 +210,9 @@ export function App() {
       <main className="locked-screen">
         <div className="locked-card">
           <div className="brand-block"><LogoMark className="brand-mark" /><p className="wordmark">Daydiff</p></div>
-          <p className="step-label">Protected local workspace</p>
-          <h1>Open Daydiff from its launch link.</h1>
-          <p>This review screen accepts loopback connections only and requires its per-session token. Run <code>npm run demo</code> or <code>daydiff review --profile work</code>, then use the printed URL.</p>
+          <p className="step-label">{t('locked.eyebrow')}</p>
+          <h1>{t('locked.title')}</h1>
+          <p>{t('locked.body', { demo: 'npm run demo', review: 'daydiff review --profile work' })}</p>
         </div>
       </main>
     );
@@ -189,7 +222,7 @@ export function App() {
     return (
       <main className="loading-screen">
         <div className="brand-block"><LogoMark className="brand-mark" /><p className="wordmark">Daydiff</p></div>
-        <p>Reading the local review ledger…</p>
+        <p>{t('loading.reading')}</p>
       </main>
     );
   }
@@ -197,7 +230,7 @@ export function App() {
   if (profiles.length === 0) {
     return (
       <>
-        {error && <div className="error-banner error-banner-global" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')}>Dismiss</button></div>}
+        {error && <div className="error-banner error-banner-global" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')}>{t('common.dismiss')}</button></div>}
         <Onboarding onReady={async (id, targetDate) => { await loadProfiles(id, targetDate); }} onError={setError} />
       </>
     );
@@ -208,7 +241,7 @@ export function App() {
       <main className="loading-screen">
         {error && <div className="error-banner" role="alert">{error}</div>}
         <div className="brand-block"><LogoMark className="brand-mark" /><p className="wordmark">Daydiff</p></div>
-        <p>Preparing the review ledger…</p>
+        <p>{t('loading.preparing')}</p>
       </main>
     );
   }
@@ -227,34 +260,34 @@ export function App() {
           <LogoMark className="brand-mark" />
           <div>
             <p className="wordmark">Daydiff</p>
-            <span className="brand-caption">Review ledger</span>
+            <span className="brand-caption">{t('brand.caption')}</span>
           </div>
         </div>
 
         <label className="profile-switch sidebar-profile">
-          <span>Profile</span>
-          <select aria-label="Profile" value={profileId} onChange={(event) => { void openProfile(event.target.value); }}>
-            {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} ({profile.kind})</option>)}
+          <span>{t('nav.profile')}</span>
+          <select aria-label={t('nav.profile')} value={profileId} onChange={(event) => { void openProfile(event.target.value); }}>
+            {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} ({kindLabel(profile.kind)})</option>)}
           </select>
         </label>
 
-        <nav className="side-nav" aria-label="Primary navigation">
-          <p className="nav-label">Workspace</p>
+        <nav className="side-nav" aria-label={t('nav.primary')}>
+          <p className="nav-label">{t('nav.workspace')}</p>
           <button type="button" className={`nav-item ${view === 'review' ? 'is-active' : ''}`} aria-current={view === 'review' ? 'page' : undefined} onClick={() => setView('review')}>
             <ReviewIcon />
-            <span>Review</span>
+            <span>{t('nav.review')}</span>
             <span className="nav-count">{selectedIds.size}</span>
           </button>
           <button type="button" className={`nav-item ${view === 'output' ? 'is-active' : ''}`} aria-current={view === 'output' ? 'page' : undefined} onClick={() => setView('output')}>
             <OutputIcon />
-            <span>Output</span>
+            <span>{t('nav.output')}</span>
             <span className="nav-count">{locale.toUpperCase()}</span>
           </button>
 
-          <p className="nav-label nav-label-spaced">Manage</p>
+          <p className="nav-label nav-label-spaced">{t('nav.manage')}</p>
           <button type="button" className="nav-item" onClick={() => setModalOpen(true)}>
             <SettingsIcon />
-            <span>Sources & policy</span>
+            <span>{t('nav.sourcesPolicy')}</span>
             <span className={`nav-status-dot ${unreadable > 0 ? 'is-warn' : 'is-ok'}`} aria-hidden="true" />
           </button>
         </nav>
@@ -263,13 +296,13 @@ export function App() {
           <div className="local-note">
             <span className="local-dot" aria-hidden="true" />
             <div>
-              <strong>Local workspace</strong>
-              <span>Loopback only · no external requests</span>
+              <strong>{t('nav.localWorkspace')}</strong>
+              <span>{t('nav.localNote')}</span>
             </div>
           </div>
-          <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
+          <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}>
             {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            <span>{theme === 'dark' ? t('nav.lightMode') : t('nav.darkMode')}</span>
           </button>
         </div>
       </aside>
@@ -277,53 +310,52 @@ export function App() {
       <div className="main-shell">
         <header className="topbar">
           <div className="topbar-heading">
-            <span className="topbar-eyebrow">{view === 'review' ? 'Daily workspace' : 'Delivery'}</span>
-            <h1>{view === 'review' ? 'Review' : 'Output'}</h1>
+            <span className="topbar-eyebrow">{view === 'review' ? t('top.dailyWorkspace') : t('top.delivery')}</span>
+            <h1>{view === 'review' ? t('top.review') : t('top.output')}</h1>
           </div>
 
-          <div className="date-bar" role="group" aria-label="Work date">
-            <button type="button" className="icon-button" aria-label="Previous day" disabled={busy} onClick={() => { void changeDate(addCalendarDays(date, -1)); }}><ChevronLeftIcon /></button>
+          <div className="date-bar" role="group" aria-label={t('top.workDate')}>
+            <button type="button" className="icon-button" aria-label={t('top.previousDay')} disabled={busy} onClick={() => { void changeDate(addCalendarDays(date, -1)); }}><ChevronLeftIcon /></button>
             <label className="date-field">
-              <span className="visually-hidden">Work date</span>
+              <span className="visually-hidden">{t('top.workDate')}</span>
               <input type="date" value={date} onChange={(event) => { void changeDate(event.target.value); }} />
             </label>
-            <button type="button" className="icon-button" aria-label="Next day" disabled={busy} onClick={() => { void changeDate(addCalendarDays(date, 1)); }}><ChevronRightIcon /></button>
+            <button type="button" className="icon-button" aria-label={t('top.nextDay')} disabled={busy} onClick={() => { void changeDate(addCalendarDays(date, 1)); }}><ChevronRightIcon /></button>
             <div className="date-caption">
-              <strong>{formatDateLabel(date)}</strong>
-              <span>{state.profile.timezone} · {formatDuration(state.summary.confirmedSeconds)} confirmed</span>
+              <strong>{formatDateLabel(date, locale)}</strong>
+              <span>{state.profile.timezone} · {t('top.confirmed', { duration: formatDuration(state.summary.confirmedSeconds, locale) })}</span>
             </div>
           </div>
 
           <div className="topbar-controls">
-            <div className="language-toggle" role="group" aria-label="Output language">
-              {(['en', 'ro'] as Locale[]).map((value) => (
-                <button key={value} type="button" aria-pressed={locale === value} className={locale === value ? 'is-active' : ''} onClick={() => setLocale(value)}>
-                  {value.toUpperCase()}
-                </button>
-              ))}
-            </div>
+            <label className="language-select">
+              <span className="visually-hidden">{t('top.language')}</span>
+              <select aria-label={t('top.language')} value={locale} onChange={(event) => changeLocale(event.target.value as Locale)}>
+                {LOCALES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </label>
             <button type="button" className="secondary-button compact" disabled={busy} onClick={() => { void undo(); }}>
               <UndoIcon />
-              <span>Undo</span>
+              <span>{t('top.undo')}</span>
             </button>
           </div>
         </header>
 
-        <div className="source-status" role="status" aria-label="Source status">
+        <div className="source-status" role="status" aria-label={t('source.status')}>
           <span className="status-summary">
             <span className={`local-dot ${unreadable > 0 ? 'is-warn' : ''}`} aria-hidden="true" />
-            {readable} of {state.sources.length} sources ready
+            {t('source.ready', { readable, total: state.sources.length })}
           </span>
-          {pinned > 0 && <span className="status-note">· {pinned} pinned exclusion</span>}
-          {unreadable > 0 && <span className="status-note is-error">· {unreadable} unreadable</span>}
-          <span className="coverage-text">· Coverage {firstCoverage && lastCoverage ? `${formatLocal(firstCoverage, state.profile.timezone)} → ${formatLocal(lastCoverage, state.profile.timezone)}` : 'pending'}</span>
-          <span className="coverage-text status-profile">{state.profile.kind} · {state.profile.clientBoundary ? `client: ${state.profile.clientBoundary}` : 'no client boundary'}</span>
+          {pinned > 0 && <span className="status-note">{t(pinned === 1 ? 'source.pinnedOne' : 'source.pinnedMany', { count: pinned })}</span>}
+          {unreadable > 0 && <span className="status-note is-error">{t('source.unreadable', { count: unreadable })}</span>}
+          <span className="coverage-text">{t('source.coverage', { range: firstCoverage && lastCoverage ? `${formatLocal(firstCoverage, state.profile.timezone, locale)} → ${formatLocal(lastCoverage, state.profile.timezone, locale)}` : t('source.pending') })}</span>
+          <span className="coverage-text status-profile">{kindLabel(state.profile.kind)} · {state.profile.clientBoundary ? t('source.client', { name: state.profile.clientBoundary }) : t('source.noClientBoundary')}</span>
         </div>
 
         {error && (
           <div className="error-banner" role="alert">
             <span>{error}</span>
-            <button type="button" onClick={() => setError('')}>Dismiss</button>
+            <button type="button" onClick={() => setError('')}>{t('common.dismiss')}</button>
           </div>
         )}
         {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}

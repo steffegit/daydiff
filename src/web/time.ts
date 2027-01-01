@@ -1,22 +1,24 @@
-export function formatLocal(instant: string, timezone: string): string {
-  return new Intl.DateTimeFormat('en-GB', {
+function intlLocale(locale: 'en' | 'ro' = 'en'): string { return locale === 'ro' ? 'ro-RO' : 'en-GB'; }
+
+export function formatLocal(instant: string, timezone: string, locale: 'en' | 'ro' = 'en'): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
     timeZone: timezone, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(instant));
 }
 
-export function formatLocalTime(instant: string, timezone: string): string {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(instant));
+export function formatLocalTime(instant: string, timezone: string, locale: 'en' | 'ro' = 'en'): string {
+  return new Intl.DateTimeFormat(intlLocale(locale), { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(instant));
 }
 
-export function formatDateLabel(date: string): string {
+export function formatDateLabel(date: string, locale: 'en' | 'ro' = 'en'): string {
   const [year, month, day] = date.split('-').map(Number);
   if (!year || !month || !day) return date;
-  return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return new Intl.DateTimeFormat(intlLocale(locale), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-export function formatDuration(seconds: number | null | undefined): string {
-  if (seconds === null || seconds === undefined) return 'unknown';
+export function formatDuration(seconds: number | null | undefined, locale: 'en' | 'ro' = 'en'): string {
+  if (seconds === null || seconds === undefined) return locale === 'ro' ? 'necunoscut' : 'unknown';
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
