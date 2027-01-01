@@ -2,7 +2,35 @@ export const SCHEMA_VERSION = '1.0.0' as const;
 export const TEMPLATE_VERSION = 'A1' as const;
 
 export type Locale = 'en' | 'ro';
+export type ThemePreference = 'dark' | 'light' | 'system';
 export type ProfileKind = 'work' | 'client' | 'personal';
+
+export interface RetentionPreferences {
+  /** Preferred UTC cutoff shown in Settings; null means no preference saved yet. */
+  cutoff: string | null;
+}
+
+export interface GlobalSettings {
+  schemaVersion: typeof SCHEMA_VERSION;
+  locale: Locale;
+  theme: ThemePreference;
+  timezone: string | null;
+  retention: RetentionPreferences;
+  /** Non-secret provider defaults (IDs, modes, preferences). Never credentials. */
+  providerDefaults: Record<string, unknown>;
+  /** Non-secret client/project defaults. Profile evidence stays in profile tables. */
+  clientDefaults: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export interface GlobalSettingsPatch {
+  locale?: Locale;
+  theme?: ThemePreference;
+  timezone?: string | null;
+  retention?: Partial<RetentionPreferences>;
+  providerDefaults?: Record<string, unknown>;
+  clientDefaults?: Record<string, unknown>;
+}
 export type SourceType =
   | 'manual'
   | 'text'

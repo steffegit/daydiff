@@ -1,7 +1,7 @@
 import {
   SCHEMA_VERSION,
   type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Evidence,
-  type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind,
+  type GlobalSettings, type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind,
   type ReportResult, type ReviewState, type Source, type SourceType, type TimeEntry, type TimeSummary,
   type WorklogDraft,
 } from '../contracts.js';
@@ -51,6 +51,9 @@ export class DaydiffService {
 
   storageStats(): StorageStats { return databaseStorageStats(this.db, this.dbPath); }
   compactStorage(vacuum = false): ReturnType<typeof compactDatabase> { return compactDatabase(this.db, this.dbPath, { vacuum }); }
+
+  settings(): GlobalSettings { return this.repo.getGlobalSettings(); }
+  updateSettings(patch: unknown): GlobalSettings { return this.repo.updateGlobalSettings(patch); }
 
   initProfile(input: {
     id: string; name?: string; kind?: ProfileKind; locale?: Locale; timezone: string;

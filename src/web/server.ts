@@ -163,6 +163,11 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
   const path = url.pathname;
   const query = url.searchParams;
 
+  if (method === 'GET' && path === '/api/settings') return service.settings();
+  if (method === 'PATCH' && path === '/api/settings') {
+    const body = await readJson(request);
+    return service.updateSettings(body);
+  }
   if (method === 'GET' && path === '/api/profiles') return { schemaVersion: '1.0.0', profiles: service.repo.listProfiles() };
   if (method === 'POST' && path === '/api/profiles') {
     const body = await readJson(request);
@@ -309,6 +314,7 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
     service.repo.requireProfile(profileId);
     return service.repo.updateProfile(profileId, {
       locale: body.locale as Locale | undefined, noDiacritics: typeof body.noDiacritics === 'boolean' ? body.noDiacritics : undefined,
+      timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
       checkpoint: body.checkpoint === null ? null : typeof body.checkpoint === 'string' ? body.checkpoint : undefined,
       exclusions: Array.isArray(body.exclusions) ? stringArray(body.exclusions) : undefined,
     });

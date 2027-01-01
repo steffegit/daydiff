@@ -151,54 +151,55 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
 test('Jira delivery UI requires separate approval and submits only the approved draft to the synthetic local mock', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Sources & policy' }).click();
-  await page.getByRole('tab', { name: 'Jira delivery' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Jira environment configured');
+  await dialog.getByRole('button', { name: 'Jira delivery' }).click();
+  await expect(dialog).toContainText('Configured, not verified yet');
   await dialog.getByRole('button', { name: 'Verify connection' }).click();
   await expect(page.locator('.toast')).toContainText('Jira connection verified');
-  await expect(dialog.locator('.policy-status')).toContainText('Verified: Demo Jira User');
-  await expect(dialog).toContainText('Time tracking enabled');
+  await expect(dialog).toContainText('Connected as Demo Jira User');
+  await expect(dialog).toContainText(/Time tracking\s*enabled/);
   await expect(dialog).toContainText('Browse yes · Work yes');
 
-  await dialog.getByRole('button', { name: 'Prepare drafts from current selection' }).click();
-  await expect(page.locator('.toast')).toContainText('Jira draft(s) prepared');
+  await dialog.getByRole('button', { name: 'Prepare drafts for current selection' }).click();
+  await expect(page.locator('.toast')).toContainText('draft(s) prepared');
   const cards = dialog.locator('.jira-delivery-card');
   await expect(cards).toHaveCount(2);
   const portalCard = cards.filter({ hasText: 'APP-42' });
   await expect(portalCard).toContainText('DRAFT');
-  await expect(portalCard).toContainText('jira:http://127.0.0.1:8090');
+  await expect(portalCard).toContainText(`jira:http://127.0.0.1:${process.env.DAYDIFF_E2E_JIRA_PORT ?? '8090'}`);
   await expect(portalCard.locator('.jira-payload')).toContainText('"timeSpentSeconds": 5400');
 
-  await portalCard.getByRole('button', { name: 'Preflight' }).click();
-  await expect(portalCard.locator('.jira-preflight')).toContainText('Preflight passed');
+  await portalCard.getByRole('button', { name: 'Check before sending' }).click();
+  await expect(portalCard.locator('.jira-preflight')).toContainText('Ready to send');
   await expect(portalCard.locator('.jira-preflight')).toContainText('remaining estimate 28800 s');
   await portalCard.getByRole('button', { name: 'Approve draft' }).click();
   await expect(page.locator('.toast')).toContainText('Draft approved by local user');
   await expect(portalCard.locator('.state-badge')).toHaveText('APPROVED');
   await expect(cards.filter({ hasText: 'OPS-17' }).locator('.state-badge')).toHaveText('DRAFT');
 
-  await portalCard.getByRole('button', { name: 'Submit approved to Jira' }).click();
+  await portalCard.getByRole('button', { name: 'Send approved to Jira' }).click();
   await expect(page.locator('.toast')).toContainText('Submitted to Jira as worklog 20001');
   await expect(portalCard.locator('.state-badge')).toHaveText('SUBMITTED');
   await expect(portalCard).toContainText('20001');
   await expect(cards.filter({ hasText: 'OPS-17' }).locator('.state-badge')).toHaveText('DRAFT');
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'docs/screenshots/jira-delivery.png', fullPage: true });
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: 'Close settings' }).click();
 });
 
 test('removing the project policy from the UI unclassifies all time without changing confirmed totals', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Sources & policy' }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.getByRole('tab', { name: 'Policy register' }).click();
-  await expect(page.locator('.policy-status')).toContainText('Active policy: DEMO-1');
-  await page.getByRole('button', { name: 'Remove policy' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Policy' }).click();
+  await expect(dialog).toContainText('Active policy: DEMO-1');
+  await dialog.getByRole('button', { name: 'Remove policy' }).click();
   await expect(page.locator('.toast')).toContainText('Policy removed');
-  await expect(page.locator('.policy-status')).toContainText('No policy configured');
-  await page.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toContainText('No policy active');
+  await dialog.getByRole('button', { name: 'Close settings' }).click();
   await openOutput(page);
   await page.getByRole('tab', { name: 'Finance allocation' }).click();
   await page.getByRole('button', { name: 'Generate preview' }).click();
@@ -213,19 +214,23 @@ test('removing the project policy from the UI unclassifies all time without chan
 test('SQLite storage panel reports footprint and runs optimize/vacuum maintenance', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Sources & policy' }).click();
-  await page.getByRole('tab', { name: 'Retention & recovery' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('SQLite storage');
-  await expect(dialog.locator('.storage-panel')).toContainText('Total on disk');
-  await expect(dialog.locator('.storage-panel')).toContainText('WAL / SHM');
-  await expect(dialog.locator('.storage-panel')).toContainText('Profile work:');
-  await dialog.getByRole('button', { name: 'Optimize & checkpoint WAL' }).click();
-  await expect(page.locator('.toast')).toContainText('Database optimized');
-  await dialog.getByRole('button', { name: 'Vacuum & reclaim space' }).click();
-  await expect(page.locator('.toast')).toContainText('Database vacuumed');
-  await expect(dialog.locator('.storage-panel')).toContainText('INCREMENTAL');
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: 'Retention & storage' }).click();
+  await expect(dialog).toContainText('Local data usage');
+  await expect(dialog).toContainText('Used on disk');
+  await expect(dialog).toContainText('Database file');
+  await dialog.getByRole('button', { name: 'Tidy up database' }).click();
+  await expect(page.locator('.toast')).toContainText('Database tidied');
+  await dialog.getByRole('button', { name: 'Reclaim disk space' }).click();
+  await expect(page.locator('.toast')).toContainText('Disk space reclaimed');
+  await dialog.getByRole('button', { name: 'Advanced & developer' }).click();
+  await expect(dialog).toContainText('Database diagnostics');
+  await expect(dialog).toContainText('WAL / SHM');
+  await expect(dialog).toContainText('INCREMENTAL');
+  await dialog.locator('.settings-details').filter({ hasText: 'Profile counts' }).locator('summary').click();
+  await expect(dialog).toContainText(/work:\s*\d+ evidence/);
+  await dialog.getByRole('button', { name: 'Close settings' }).click();
 });
 
 test('mobile layout keeps review and output usable without horizontal overflow', async ({ page }) => {
@@ -241,10 +246,10 @@ test('mobile layout keeps review and output usable without horizontal overflow',
 
   await openOutput(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole('button', { name: 'Sources & policy' }).click();
+  await page.getByRole('button', { name: 'Settings' }).click();
   const dialog = page.getByRole('dialog');
-  for (const name of ['Sources', 'Policy register', 'Jira delivery', 'Retention & recovery']) {
-    await expect(dialog.getByRole('tab', { name })).toBeVisible();
+  for (const name of ['General & appearance', 'Providers', 'Clients & projects', 'Sources & imports', 'Policy', 'Jira delivery', 'Retention & storage', 'Advanced & developer']) {
+    await expect(dialog.getByRole('button', { name })).toBeVisible();
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
@@ -256,7 +261,7 @@ test('language dropdown localizes the full UI in Romanian and persists across re
   await expect(language).toHaveValue('en');
   await language.selectOption('ro');
   await expect(page.locator('.side-nav')).toContainText('Revizuire');
-  await expect(page.locator('.side-nav')).toContainText('Surse și politici');
+  await expect(page.locator('.side-nav')).toContainText('Setări');
   await expect(page.locator('.activities-panel')).toContainText('Revizuirea zilei');
   await expect(page.locator('.activities-panel')).toContainText('Timp confirmat');
   await expect(page.locator('.threads-panel')).toContainText('Dovezi');

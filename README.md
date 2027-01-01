@@ -147,7 +147,7 @@ daydiff jira submit --profile work --id jira_...       # only APPROVED; timeout 
 daydiff jira reconcile --profile work --id jira_...    # compares remote worklogs, never POSTs
 ```
 
-The same workflow is in **Sources & policy → Jira delivery** with exact destination/payload preview, separate Approve click, Submit, Reconcile, Reopen, Discard and Correction controls.
+The same workflow is in **Settings → Jira delivery** with exact destination/payload preview, separate Approve click, Submit, Reconcile, Reopen, Discard and Correction controls.
 
 ![Jira delivery UI](docs/screenshots/jira-delivery.png)
 
@@ -205,7 +205,7 @@ daydiff compact --db .daydiff/demo.sqlite
 daydiff compact --vacuum --db .daydiff/demo.sqlite
 ```
 
-UI: **Sources & policy → Retention & recovery → SQLite storage** shows file/WAL/table/profile sizes and has Optimize/Vacuum buttons.
+UI: **Settings → Retention & storage** shows friendly disk usage with Tidy up/Reclaim actions, and **Settings → Advanced & developer** shows file/WAL/table/profile diagnostics.
 
 Research, measurements and durability trade-offs: [docs/performance-storage.md](docs/performance-storage.md).
 
