@@ -22,8 +22,8 @@ export function LanguageSelect({ className, triggerClassName, onLocaleChange, te
           data-testid={testId}
           className={cn('h-10 w-auto min-w-[132px] gap-2 font-medium', triggerClassName)}
         >
-          <span className="flex items-center gap-2">
-            <Globe className="size-4 text-muted-foreground" />
+          <span className="flex min-w-0 items-center gap-2">
+            <Globe className="size-4 shrink-0 text-muted-foreground" />
             <SelectValue />
           </span>
         </SelectTrigger>
