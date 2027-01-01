@@ -3,7 +3,6 @@ name: Package desktop and portable builds
 on:
   workflow_dispatch:
   push:
-    branches: [main]
     tags:
       - 'v*'
 
