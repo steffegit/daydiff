@@ -1,0 +1,13 @@
+Daydiff
+Copyright 2027 Daydiff contributors
+
+This product includes software licensed under the Apache License, Version 2.0.
+See LICENSE for the full license text.
+
+Third-party dependencies retain their own licenses; see package-lock.json and
+the license files distributed with each dependency (for example Electron,
+better-sqlite3, React, the Model Context Protocol SDK, and Zod).
+
+The Daydiff name, wordmark, and logo are trademarks of the Daydiff project.
+See TRADEMARKS.md. Commercial modules under commercial/ are licensed separately
+under LICENSE-COMMERCIAL.md, not under the Apache License.

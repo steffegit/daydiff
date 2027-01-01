@@ -140,11 +140,15 @@
     "build",
     "packaging",
     "docker-compose.yml",
+    "commercial",
+    "LICENSE-COMMERCIAL.md",
+    "NOTICE",
+    "TRADEMARKS.md",
     "README.md",
     "PROGRESS.md",
     "PROGRESS-B.md"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "better-sqlite3": "^13.2.0",
