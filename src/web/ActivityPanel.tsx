@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Activity, ActivityStatus, Billability, Profile, ReviewState, TimeEntry } from '../contracts.js';
 import { api } from './api.js';
+import { useI18n } from './i18n.js';
 import { formatDuration, formatLocal, formatLocalTime, zonedTimeToIso } from './time.js';
 
 const STATUSES: ActivityStatus[] = ['discussed', 'investigated', 'drafted', 'implemented', 'verified', 'delivered', 'blocked', 'unknown'];
@@ -17,6 +18,7 @@ interface PanelProps {
 }
 
 function DayTape({ state, selectedIds }: { state: ReviewState; selectedIds: Set<string> }) {
+  const { t, locale } = useI18n();
   const included = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selectedIds.has(evidence.id)));
   const entries = included.flatMap((activity) => activity.timeEntries.filter((entry) => (entry.confirmedSeconds ?? 0) > 0).map((entry) => ({ activity, entry })));
   const total = entries.reduce((sum, item) => sum + (item.entry.confirmedSeconds ?? 0), 0);
@@ -24,19 +26,19 @@ function DayTape({ state, selectedIds }: { state: ReviewState; selectedIds: Set<
   return (
     <div className="day-tape-wrap">
       <div className="tape-heading">
-        <span>Confirmed work · {formatDuration(total)}</span>
-        <span className="tape-observed">Observed estimate: {formatDuration(state.summary.observedSeconds)}</span>
+        <span>{t('activity.tapeHeading', { duration: formatDuration(total, locale) })}</span>
+        <span className="tape-observed">{t('activity.tapeObserved', { duration: formatDuration(state.summary.observedSeconds, locale) })}</span>
       </div>
-      <div className="day-tape" role="img" aria-label={`${formatDuration(total)} confirmed across ${included.length} activities`}>
-        {total === 0 && <span className="tape-empty">No confirmed time yet — confirm actual minutes on an activity.</span>}
+      <div className="day-tape" role="img" aria-label={t('activity.tapeAria', { duration: formatDuration(total, locale), count: included.length })}>
+        {total === 0 && <span className="tape-empty">{t('activity.tapeEmpty')}</span>}
         {entries.map((item, index) => (
-          <span key={item.entry.id} className="tape-segment" title={`${item.activity.title}: ${formatDuration(item.entry.confirmedSeconds)}`}
+          <span key={item.entry.id} className="tape-segment" title={t('activity.tapeLabel', { title: item.activity.title, duration: formatDuration(item.entry.confirmedSeconds, locale) })}
             style={{ width: `${((item.entry.confirmedSeconds ?? 0) / total) * 100}%`, background: palette[index % palette.length] }} />
         ))}
       </div>
       <div className="tape-legend">
         {entries.map((item, index) => (
-          <span key={item.entry.id}><i style={{ background: palette[index % palette.length] }} />{item.activity.issue ?? item.activity.project ?? 'Unmatched'} · {formatDuration(item.entry.confirmedSeconds)}</span>
+          <span key={item.entry.id}><i style={{ background: palette[index % palette.length] }} />{item.activity.issue ?? item.activity.project ?? t('activity.unmatched')} · {formatDuration(item.entry.confirmedSeconds, locale)}</span>
         ))}
       </div>
     </div>
@@ -49,6 +51,7 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
   activity: ActivityWithMerge; profile: Profile; date: string; busy: boolean; onChanged: (extra?: string[]) => Promise<void>;
   onError: (message: string) => void; onToast: (message: string) => void;
 }) {
+  const { t, locale } = useI18n();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({
     title: activity.title, status: activity.status, project: activity.project ?? '', client: activity.client ?? '',
@@ -90,7 +93,7 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
   const run = async (action: () => Promise<void>, success: string): Promise<void> => {
     setLocalBusy(true);
     try { await action(); onToast(success); }
-    catch (error) { onError(error instanceof Error ? error.message : 'Action failed'); }
+    catch (error) { onError(error instanceof Error ? error.message : t('activity.actionFailed')); }
     finally { setLocalBusy(false); }
   };
 
@@ -105,11 +108,11 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
     });
     setEditing(false);
     await onChanged();
-  }, 'Activity saved; affected outputs are now stale.');
+  }, t('activity.saveToast'));
 
   const confirmTime = (): Promise<void> => run(async () => {
     const numeric = Number(minutes);
-    if (!Number.isFinite(numeric) || numeric < 0) throw new Error('Enter actual minutes as a non-negative number');
+    if (!Number.isFinite(numeric) || numeric < 0) throw new Error(t('activity.minutesError'));
     const confirmedSeconds = Math.round(numeric * 60);
     const startAt = startTime ? zonedTimeToIso(workDate, startTime, profile.timezone) : null;
     await api(`/api/activity/${activity.id}/time`, {
@@ -118,7 +121,7 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
       },
     });
     await onChanged();
-  }, 'Actual time confirmed. Proposed and confirmed values are stored separately.');
+  }, t('activity.timeToast'));
 
   const singleThread = activity.evidence.length === 1 && (activity.evidence[0]?.metadata.parts?.length ?? 0) > 1;
   const splitPartOptions = singleThread ? activity.evidence[0]?.metadata.parts ?? [] : [];
@@ -130,15 +133,15 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
         : { profileId: profile.id, evidenceIds: [...splitIds], title: splitTitle },
     });
     await onChanged(created.evidence.map((evidence) => evidence.id));
-  }, 'Evidence split into a separate activity.');
+  }, t('activity.splitToast'));
 
   const merge = (): Promise<void> => run(async () => {
-    if (!mergeTarget) throw new Error('Choose a target activity to merge into');
+    if (!mergeTarget) throw new Error(t('activity.mergeTargetError'));
     await api('/api/activity/merge', {
       method: 'POST', body: { profileId: profile.id, targetId: mergeTarget, sourceId: activity.id },
     });
     await onChanged();
-  }, 'Activities merged; evidence links preserved.');
+  }, t('activity.mergeToast'));
 
   const evidenceParts = activity.evidence;
   const splitValid = splitIds.size > 0 && splitIds.size < (singleThread ? splitPartOptions.length : evidenceParts.length);
@@ -154,30 +157,30 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
         </div>
         <div className="activity-meta">
           <div className="activity-badges">
-            <span className={`status-badge status-${activity.status}`}>{activity.status}</span>
-            {activity.issue ? <span className="issue-chip">{activity.issue}</span> : <span className="unmatched-chip">No ticket · unmatched</span>}
+            <span className={`status-badge status-${activity.status}`}>{t(`status.${activity.status}` as 'status.drafted')}</span>
+            {activity.issue ? <span className="issue-chip">{activity.issue}</span> : <span className="unmatched-chip">{t('activity.noTicket')}</span>}
             {activity.project && <span className="project-chip">{activity.project}</span>}
-            {activity.private && <span className="pinned-label">Private</span>}
+            {activity.private && <span className="pinned-label">{t('activity.private')}</span>}
           </div>
-          <span className="revision">rev {activity.revision}</span>
+          <span className="revision">{t('activity.revision', { revision: activity.revision })}</span>
         </div>
       </header>
 
-      <p className="confidence-line"><strong>Why grouped:</strong> {activity.confidenceReason}</p>
+      <p className="confidence-line"><strong>{t('activity.whyGrouped')}</strong> {activity.confidenceReason}</p>
 
       {(activity.context || activity.blocker) && (
         <div className="activity-notes">
-          {activity.context && <p className="context-line"><strong>Context:</strong> {activity.context}</p>}
-          {activity.blocker && <p className="blocker-line"><strong>Blocker:</strong> {activity.blocker}</p>}
+          {activity.context && <p className="context-line"><strong>{t('activity.context')}</strong> {activity.context}</p>}
+          {activity.blocker && <p className="blocker-line"><strong>{t('activity.blocker')}</strong> {activity.blocker}</p>}
         </div>
       )}
 
       <div className="activity-section evidence-section">
         <div className="evidence-chips">
-          {evidenceParts.length === 0 && <span className="micro-copy">No evidence linked.</span>}
+          {evidenceParts.length === 0 && <span className="micro-copy">{t('activity.noEvidence')}</span>}
           {evidenceParts.map((evidence) => (
             <details key={evidence.id} className="evidence-chip">
-              <summary>{evidence.title} <span>{evidence.issue ?? 'no issue'}</span></summary>
+              <summary>{evidence.title} <span>{evidence.issue ?? t('activity.noIssue')}</span></summary>
               <p>{evidence.excerpt}</p>
               <code>{evidence.id} · {evidence.locator}</code>
             </details>
@@ -187,106 +190,106 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
 
       <div className="activity-section time-block">
         <div className="time-totals">
-          <div><span className="label">Confirmed</span><strong>{formatDuration(confirmedTotal)}</strong></div>
-          <div><span className="label">Proposed only</span><strong>{proposedTotal > 0 ? formatDuration(proposedTotal) : 'none'}</strong></div>
+          <div><span className="label">{t('activity.confirmed')}</span><strong>{formatDuration(confirmedTotal, locale)}</strong></div>
+          <div><span className="label">{t('activity.proposedOnly')}</span><strong>{proposedTotal > 0 ? formatDuration(proposedTotal, locale) : t('common.none')}</strong></div>
           {entries.some((entry) => entry.overlapState !== 'NONE') && (
-            <div><span className="label">Overlap check</span><strong>{entries.some((entry) => entry.overlapState === 'UNRESOLVED') ? 'Needs assignment' : 'Duration only'}</strong></div>
+            <div><span className="label">{t('activity.overlapCheck')}</span><strong>{entries.some((entry) => entry.overlapState === 'UNRESOLVED') ? t('activity.needsAssignment') : t('activity.durationOnly')}</strong></div>
           )}
         </div>
         {entries.length > 0 && (
           <details className="time-entries">
-            <summary>Time entries · {entries.length}</summary>
+            <summary>{t('activity.timeEntriesSummary', { count: entries.length })}</summary>
             <ul className="time-entry-list">
               {entries.map((entry) => (
                 <li key={entry.id}>
                   <span>{entry.workDate} · {entry.origin}</span>
-                  <span>proposed {formatDuration(entry.proposedSeconds)} · confirmed {entry.confirmedSeconds === null ? 'not confirmed' : formatDuration(entry.confirmedSeconds)}</span>
-                  <span className={`bill-${entry.billability.toLowerCase()}`}>{entry.billability}</span>
-                  {entry.startAt && <span>{formatLocal(entry.startAt, profile.timezone)}</span>}
-                  {entry.overlapState !== 'NONE' && <span className="warn-text">{entry.overlapState === 'UNRESOLVED' ? 'overlap unresolved' : 'duration-only, overlap unknown'}</span>}
+                  <span>{t('activity.proposedConfirmed', { proposed: formatDuration(entry.proposedSeconds, locale), confirmed: entry.confirmedSeconds === null ? t('activity.notConfirmed') : formatDuration(entry.confirmedSeconds, locale) })}</span>
+                  <span className={`bill-${entry.billability.toLowerCase()}`}>{t(`billability.${entry.billability}` as 'billability.UNDECIDED')}</span>
+                  {entry.startAt && <span>{formatLocal(entry.startAt, profile.timezone, locale)}</span>}
+                  {entry.overlapState !== 'NONE' && <span className="warn-text">{entry.overlapState === 'UNRESOLVED' ? t('activity.overlapUnresolved') : t('activity.overlapUnknown')}</span>}
                 </li>
               ))}
             </ul>
           </details>
         )}
         <details className="time-editor">
-          <summary>Confirm or adjust time</summary>
+          <summary>{t('activity.confirmTime')}</summary>
           <form className="time-form" onSubmit={(event) => { event.preventDefault(); void confirmTime(); }}>
             <div className="field-row">
               {entries.length > 1 && (
-                <label>Time entry
+                <label>{t('activity.timeEntry')}
                   <select value={entryId} onChange={(event) => setEntryId(event.target.value)}>
-                    {entries.map((entry, index) => <option key={entry.id} value={entry.id}>Entry {index + 1} · {entry.workDate} · {entry.origin}</option>)}
+                    {entries.map((entry, index) => <option key={entry.id} value={entry.id}>{t('activity.entryOption', { index: index + 1, date: entry.workDate, origin: entry.origin })}</option>)}
                   </select>
                 </label>
               )}
-              <label>Actual minutes
-                <input aria-label="Actual minutes" type="number" min="0" step="0.5" value={minutes} placeholder="e.g. 45" onChange={(event) => setMinutes(event.target.value)} />
+              <label>{t('activity.actualMinutes')}
+                <input aria-label={t('activity.actualMinutes')} type="number" min="0" step="0.5" value={minutes} placeholder={t('activity.minutesPlaceholder')} onChange={(event) => setMinutes(event.target.value)} />
               </label>
-              <label>Work date
+              <label>{t('activity.workDate')}
                 <input type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
               </label>
-              <label>Start (optional)
+              <label>{t('activity.startOptional')}
                 <input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
               </label>
-              <label>Billability
+              <label>{t('activity.billability')}
                 <select value={billability} onChange={(event) => setBillability(event.target.value as Billability)}>
-                  {BILLABILITY.map((value) => <option key={value} value={value}>{value}</option>)}
+                  {BILLABILITY.map((value) => <option key={value} value={value}>{t(`billability.${value}` as 'billability.UNDECIDED')}</option>)}
                 </select>
               </label>
             </div>
-            <button type="submit" className="secondary-button" disabled={localBusy || busy}>Confirm actual time</button>
+            <button type="submit" className="secondary-button" disabled={localBusy || busy}>{t('activity.confirmActualTime')}</button>
           </form>
         </details>
       </div>
 
       <div className="card-actions activity-actions">
         <button type="button" className="text-button" onClick={() => setEditing((value) => !value)} aria-expanded={editing}>
-          {editing ? 'Close editor' : 'Edit title, outcome & details'}
+          {editing ? t('activity.closeEditor') : t('activity.editDetails')}
         </button>
-        {(evidenceParts.length > 1 || singleThread) && <span className="hint">Split or merge below when one thread covers several topics.</span>}
+        {(evidenceParts.length > 1 || singleThread) && <span className="hint">{t('activity.splitHint')}</span>}
       </div>
 
       {editing && (
         <form className="edit-form" onSubmit={(event) => { event.preventDefault(); void saveEdits(); }}>
-          <label className="span-2">Title
+          <label className="span-2">{t('activity.title')}
             <input required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
           </label>
-          <label>Outcome status
+          <label>{t('activity.outcomeStatus')}
             <select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as ActivityStatus })}>
-              {STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+              {STATUSES.map((status) => <option key={status} value={status}>{t(`status.${status}` as 'status.drafted')}</option>)}
             </select>
           </label>
-          <label>Issue
-            <input value={draft.issue} placeholder="e.g. APP-42" onChange={(event) => setDraft({ ...draft, issue: event.target.value })} />
+          <label>{t('activity.issue')}
+            <input value={draft.issue} placeholder={t('activity.issuePlaceholder')} onChange={(event) => setDraft({ ...draft, issue: event.target.value })} />
           </label>
-          <label>Project
+          <label>{t('activity.project')}
             <input value={draft.project} onChange={(event) => setDraft({ ...draft, project: event.target.value })} />
           </label>
-          <label>Client
+          <label>{t('activity.client')}
             <input value={draft.client} onChange={(event) => setDraft({ ...draft, client: event.target.value })} />
           </label>
-          <label className="span-2">Context / next step
+          <label className="span-2">{t('activity.contextField')}
             <textarea rows={2} value={draft.context} onChange={(event) => setDraft({ ...draft, context: event.target.value })} />
           </label>
-          <label className="span-2">Blocker
+          <label className="span-2">{t('activity.blockerField')}
             <textarea rows={2} value={draft.blocker} onChange={(event) => setDraft({ ...draft, blocker: event.target.value })} />
           </label>
-          <label className="inline-check"><input type="checkbox" checked={draft.private} onChange={(event) => setDraft({ ...draft, private: event.target.checked })} /> Mark private (hide from all outputs)</label>
-          <label className="inline-check"><input type="checkbox" checked={draft.excluded} onChange={(event) => setDraft({ ...draft, excluded: event.target.checked })} /> Exclude from review</label>
+          <label className="inline-check"><input type="checkbox" checked={draft.private} onChange={(event) => setDraft({ ...draft, private: event.target.checked })} /> {t('activity.markPrivate')}</label>
+          <label className="inline-check"><input type="checkbox" checked={draft.excluded} onChange={(event) => setDraft({ ...draft, excluded: event.target.checked })} /> {t('activity.exclude')}</label>
           <div className="form-actions span-2">
-            <button type="submit" className="primary-button" disabled={localBusy || busy}>Save changes</button>
-            <span className="micro-copy">Original inferred values stay stored for audit.</span>
+            <button type="submit" className="primary-button" disabled={localBusy || busy}>{t('activity.saveChanges')}</button>
+            <span className="micro-copy">{t('activity.originalStored')}</span>
           </div>
         </form>
       )}
 
       {(evidenceParts.length > 1 || singleThread) && (
         <details className="split-merge">
-          <summary>Split or merge this activity</summary>
+          <summary>{t('activity.splitMerge')}</summary>
           <div className="split-grid">
             <fieldset>
-              <legend>{singleThread ? 'Move selected excerpts into a new activity' : 'Move evidence into a new activity'}</legend>
+              <legend>{singleThread ? t('activity.moveExcerpts') : t('activity.moveEvidence')}</legend>
               {singleThread && splitPartOptions.map((part) => (
                 <label key={part.id} className="inline-check">
                   <input type="checkbox" checked={splitIds.has(part.id)} onChange={(event) => {
@@ -311,19 +314,19 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
                   {evidence.title}
                 </label>
               ))}
-              <input aria-label="New activity title" placeholder="New activity title" value={splitTitle} onChange={(event) => setSplitTitle(event.target.value)} />
+              <input aria-label={t('activity.newTitlePlaceholder')} placeholder={t('activity.newTitlePlaceholder')} value={splitTitle} onChange={(event) => setSplitTitle(event.target.value)} />
               <button type="button" className="secondary-button" disabled={!splitValid || localBusy} onClick={() => { void split(); }}>
-                {singleThread ? 'Split selected excerpts' : 'Split selected evidence'}
+                {singleThread ? t('activity.splitExcerpts') : t('activity.splitEvidence')}
               </button>
             </fieldset>
             <fieldset>
-              <legend>Merge this activity into another</legend>
-              <select aria-label="Merge target" value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value)}>
-                <option value="">Choose target…</option>
-                {activity.mergeOptions?.filter((option) => option.id !== activity.id).map((option) => <option key={option.id} value={option.id}>{option.title} ({option.issue ?? 'no ticket'})</option>)}
+              <legend>{t('activity.mergeInto')}</legend>
+              <select aria-label={t('activity.mergeTarget')} value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value)}>
+                <option value="">{t('activity.chooseTarget')}</option>
+                {activity.mergeOptions?.filter((option) => option.id !== activity.id).map((option) => <option key={option.id} value={option.id}>{t('activity.mergeOption', { title: option.title, issue: option.issue ?? t('activity.noTicketShort') })}</option>)}
               </select>
-              <button type="button" className="secondary-button" disabled={!mergeTarget || localBusy} onClick={() => { void merge(); }}>Merge into target</button>
-              <p className="micro-copy">Conflicting clients prevent merging. Evidence stays linked to its source.</p>
+              <button type="button" className="secondary-button" disabled={!mergeTarget || localBusy} onClick={() => { void merge(); }}>{t('activity.mergeButton')}</button>
+              <p className="micro-copy">{t('activity.mergeNote')}</p>
             </fieldset>
           </div>
         </details>
@@ -336,6 +339,7 @@ function ManualAdd({ profileId, date, onChanged, onError, onToast }: {
   profileId: string; date: string; onChanged: (extra?: string[]) => Promise<void>;
   onError: (message: string) => void; onToast: (message: string) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ title: '', project: '', client: '', issue: '', status: 'discussed' as ActivityStatus, minutes: '', workDate: date });
   const [busy, setBusy] = useState(false);
@@ -344,7 +348,7 @@ function ManualAdd({ profileId, date, onChanged, onError, onToast }: {
     setBusy(true);
     try {
       const numeric = form.minutes === '' ? null : Number(form.minutes);
-      if (numeric !== null && (!Number.isFinite(numeric) || numeric < 0)) throw new Error('Minutes must be non-negative');
+      if (numeric !== null && (!Number.isFinite(numeric) || numeric < 0)) throw new Error(t('activity.manualMinutesError'));
       const created = await api<Activity>('/api/activity', {
         method: 'POST', body: {
           profileId, title: form.title, project: form.project || null, client: form.client || null,
@@ -355,41 +359,41 @@ function ManualAdd({ profileId, date, onChanged, onError, onToast }: {
       setForm({ title: '', project: '', client: '', issue: '', status: 'discussed', minutes: '', workDate: form.workDate });
       setOpen(false);
       await onChanged(created.evidence.map((evidence) => evidence.id));
-      onToast('Manual activity added to the reviewed set.');
-    } catch (error) { onError(error instanceof Error ? error.message : 'Could not add activity'); }
+      onToast(t('activity.manualToast'));
+    } catch (error) { onError(error instanceof Error ? error.message : t('activity.manualAddError')); }
     finally { setBusy(false); }
   };
   return (
     <div className="manual-add">
       <button type="button" className="secondary-button" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
-        {open ? 'Close manual entry' : '+ Add offline work manually'}
+        {open ? t('activity.closeManual') : t('activity.addManual')}
       </button>
       {open && (
         <form className="manual-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-          <label className="span-2">What did you work on?
-            <input required placeholder="e.g. Reviewed the supplier checklist offline" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
+          <label className="span-2">{t('activity.manualTitle')}
+            <input required placeholder={t('activity.manualPlaceholder')} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
           </label>
-          <label>Outcome
+          <label>{t('activity.outcome')}
             <select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as ActivityStatus })}>
-              {STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
+              {STATUSES.map((status) => <option key={status} value={status}>{t(`status.${status}` as 'status.drafted')}</option>)}
             </select>
           </label>
-          <label>Minutes (optional)
+          <label>{t('activity.minutesOptional')}
             <input type="number" min="0" step="0.5" value={form.minutes} onChange={(event) => setForm({ ...form, minutes: event.target.value })} />
           </label>
-          <label>Work date
+          <label>{t('activity.workDate')}
             <input type="date" value={form.workDate} onChange={(event) => setForm({ ...form, workDate: event.target.value })} />
           </label>
-          <label>Project
+          <label>{t('activity.project')}
             <input value={form.project} onChange={(event) => setForm({ ...form, project: event.target.value })} />
           </label>
-          <label>Issue (optional)
+          <label>{t('activity.issueOptional')}
             <input value={form.issue} onChange={(event) => setForm({ ...form, issue: event.target.value })} />
           </label>
-          <label>Client (optional)
+          <label>{t('activity.clientOptional')}
             <input value={form.client} onChange={(event) => setForm({ ...form, client: event.target.value })} />
           </label>
-          <div className="form-actions span-2"><button className="primary-button" type="submit" disabled={busy}>Add activity</button></div>
+          <div className="form-actions span-2"><button className="primary-button" type="submit" disabled={busy}>{t('activity.addActivity')}</button></div>
         </form>
       )}
     </div>
@@ -397,6 +401,7 @@ function ManualAdd({ profileId, date, onChanged, onError, onToast }: {
 }
 
 export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onError, onToast }: PanelProps) {
+  const { t, locale } = useI18n();
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   const included = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selected.has(evidence.id)));
   const excluded = state.activities.filter((activity) => activity.excluded || activity.private);
@@ -406,18 +411,18 @@ export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onErr
     <section className="panel activities-panel" aria-labelledby="activities-heading">
       <div className="panel-heading">
         <div>
-          <p className="step-label">Review</p>
-          <h2 id="activities-heading">Day review</h2>
+          <p className="step-label">{t('activity.step')}</p>
+          <h2 id="activities-heading">{t('activity.heading')}</h2>
         </div>
-        <span className="count-chip">{included.length} included</span>
+        <span className="count-chip">{t('activity.included', { count: included.length })}</span>
       </div>
       <DayTape state={state} selectedIds={selectedIds} />
       <dl className="summary-strip summary-strip-flat">
-        <div className="summary-metric"><dt>Selected items</dt><dd>{summary.selectedThreads}</dd></div>
-        <div className="summary-metric"><dt>Confirmed time</dt><dd>{formatDuration(summary.confirmedSeconds)}</dd></div>
-        <div className={`summary-metric${summary.unresolvedOverlapSeconds > 0 ? ' has-warning' : ''}`}><dt>Overlaps</dt><dd>{formatDuration(summary.unresolvedOverlapSeconds)}</dd></div>
-        <div className={`summary-metric${summary.unmatchedIssues > 0 ? ' has-warning' : ''}`}><dt>Unmatched</dt><dd>{summary.unmatchedIssues}</dd></div>
-        <div className="summary-metric"><dt>Missing evidence</dt><dd>{summary.missingEvidence}</dd></div>
+        <div className="summary-metric"><dt>{t('activity.selectedItems')}</dt><dd>{summary.selectedThreads}</dd></div>
+        <div className="summary-metric"><dt>{t('activity.confirmedTime')}</dt><dd>{formatDuration(summary.confirmedSeconds, locale)}</dd></div>
+        <div className={`summary-metric${summary.unresolvedOverlapSeconds > 0 ? ' has-warning' : ''}`}><dt>{t('activity.overlaps')}</dt><dd>{formatDuration(summary.unresolvedOverlapSeconds, locale)}</dd></div>
+        <div className={`summary-metric${summary.unmatchedIssues > 0 ? ' has-warning' : ''}`}><dt>{t('activity.unmatched')}</dt><dd>{summary.unmatchedIssues}</dd></div>
+        <div className="summary-metric"><dt>{t('activity.missingEvidence')}</dt><dd>{summary.missingEvidence}</dd></div>
       </dl>
       {state.warnings.length > 0 && (
         <div className="warning-stack" role="status">
@@ -426,16 +431,16 @@ export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onErr
       )}
       {state.missedItems.length > 0 && (
         <div className="missed-queue">
-          <strong>Missed-items queue ({state.missedItems.length})</strong>
-          <p>Late evidence arrived before the finalized checkpoint. It is visible here but excluded from the current daily.</p>
-          <ul>{state.missedItems.map((item) => <li key={item.id}>{item.title} · {formatLocal(item.timestamp, state.profile.timezone)}</li>)}</ul>
+          <strong>{t('activity.missedTitle', { count: state.missedItems.length })}</strong>
+          <p>{t('activity.missedBody')}</p>
+          <ul>{state.missedItems.map((item) => <li key={item.id}>{item.title} · {formatLocal(item.timestamp, state.profile.timezone, locale)}</li>)}</ul>
         </div>
       )}
       <div className="activity-list">
         {included.length === 0 && (
           <div className="empty-state">
-            <strong>No reviewed work yet.</strong>
-            <p>Select evidence on the left, change the date, or add offline work manually. Nothing is generated from an empty day.</p>
+            <strong>{t('activity.emptyTitle')}</strong>
+            <p>{t('activity.emptyBody')}</p>
           </div>
         )}
         {included.map((activity) => (
@@ -445,16 +450,16 @@ export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onErr
       </div>
       {excluded.length > 0 && (
         <div className="excluded-block">
-          <h3>Excluded & private</h3>
+          <h3>{t('activity.excludedPrivate')}</h3>
           {excluded.map((activity) => (
             <div key={activity.id} className="excluded-row">
               <div><strong>{activity.title}</strong><span>{activity.issue ? `${activity.issue} · ` : ''}{activity.confidenceReason}</span></div>
               {activity.private && activity.excluded
-                ? <span className="pinned-label">Pinned exclusion</span>
+                ? <span className="pinned-label">{t('activity.pinnedExclusion')}</span>
                 : <button type="button" className="text-button" disabled={busy} onClick={async () => {
                   try { await api(`/api/activity/${activity.id}`, { method: 'PATCH', body: { profileId: state.profile.id, changes: { excluded: false, private: false } } }); await onChanged(); }
-                  catch (error) { onError(error instanceof Error ? error.message : 'Could not restore activity'); }
-                }}>Restore to review</button>}
+                  catch (error) { onError(error instanceof Error ? error.message : t('activity.restoreError')); }
+                }}>{t('activity.restore')}</button>}
             </div>
           ))}
         </div>

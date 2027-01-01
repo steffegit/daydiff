@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JiraConnectionStatus, JiraDelivery, JiraPreflight, PolicyDocument, ReviewState, SourceType } from '../contracts.js';
 import type { StorageStats } from '../db/storage.js';
+import { useI18n, type TranslationKey } from './i18n.js';
 import { api } from './api.js';
 import { formatLocal } from './time.js';
 
@@ -33,16 +34,13 @@ const TEMPLATE_POLICY: PolicyDocument = {
 const TAB_ORDER = ['sources', 'policy', 'jira', 'data'] as const;
 type TabKey = (typeof TAB_ORDER)[number];
 
-const TAB_LABELS: Record<TabKey, string> = {
-  sources: 'Sources',
-  policy: 'Policy register',
-  jira: 'Jira delivery',
-  data: 'Retention & recovery',
-};
 
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onToast }: Props) {
+  const { t, locale } = useI18n();
+  const tabLabel = (value: TabKey): string => t(`modal.tab.${value}` as TranslationKey);
+  const sourceTypeLabel = (value: string): string => t(`modal.import.${value}` as TranslationKey);
   const [tab, setTab] = useState<TabKey>('sources');
   const [jiraStatus, setJiraStatus] = useState<JiraConnectionStatus | null>(null);
   const [jiraDeliveries, setJiraDeliveries] = useState<JiraDelivery[]>([]);
@@ -128,7 +126,7 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
       ]);
       setJiraStatus(status);
       setJiraDeliveries(deliveries.deliveries);
-    } catch (error) { onError(error instanceof Error ? error.message : 'Could not load Jira status'); }
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.jiraStatusError')); }
   };
 
   useEffect(() => { if (tab === 'jira') void loadJira(); }, [tab, state.profile.id]);
@@ -147,9 +145,9 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
     try {
       const result = await api<{ before: StorageStats; after: StorageStats }>('/api/storage/compact', { method: 'POST', body: { profileId: state.profile.id, vacuum } });
       setStorage(result.after);
-      onToast(`Database ${vacuum ? 'vacuumed' : 'optimized'}: ${formatBytes(result.before.totalBytes)} → ${formatBytes(result.after.totalBytes)}.`);
+      onToast(t(vacuum ? 'modal.vacuumedToast' : 'modal.optimizedToast', { before: formatBytes(result.before.totalBytes), after: formatBytes(result.after.totalBytes) }));
       await onChanged();
-    } catch (error) { onError(error instanceof Error ? error.message : 'Storage maintenance failed'); }
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.storageError')); }
     finally { setBusy(false); }
   };
 
@@ -160,7 +158,7 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
       await loadJira();
       onToast(success ? success(result) : label);
       return;
-    } catch (error) { onError(error instanceof Error ? error.message : 'Jira action failed'); }
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.jiraActionError')); }
     finally { setJiraBusy(false); }
   };
 
@@ -170,20 +168,20 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
         method: 'POST', body: { profileId: state.profile.id, type, locator },
       });
       setPreview(result);
-    } catch (error) { onError(error instanceof Error ? error.message : 'Preview failed'); }
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.previewError')); }
   };
 
   const runImport = async (): Promise<void> => {
-    if (!consent) { onError('Confirm consent to read this local source before importing.'); return; }
+    if (!consent) { onError(t('modal.consentError')); return; }
     setBusy(true);
     try {
       const result = await api<{ imported?: number; duplicates?: number; quarantined?: number; warnings?: string[] }>('/api/import', {
         method: 'POST', body: { profileId: state.profile.id, type, locator, consent: true, hidden },
       });
       await onChanged();
-      onToast(`Imported ${result.imported ?? 0} new record(s), ${result.duplicates ?? 0} duplicate(s), ${result.quarantined ?? 0} quarantined.`);
+      onToast(t('modal.importToast', { imported: result.imported ?? 0, duplicates: result.duplicates ?? 0, quarantined: result.quarantined ?? 0 }));
       setPreview(null);
-    } catch (error) { onError(error instanceof Error ? error.message : 'Import failed'); }
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.importError')); }
     finally { setBusy(false); }
   };
 
@@ -196,8 +194,8 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
       });
       setPolicyVersion(result.policyVersion);
       await onChanged();
-      onToast(`Policy ${result.policyVersion} imported. Allocations were recalculated; no treatment is auto-approved.`);
-    } catch (error) { onError(error instanceof Error ? error.message : 'Policy import failed'); }
+      onToast(t('modal.policyImported', { version: result.policyVersion }));
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.policyImportError')); }
     finally { setBusy(false); }
   };
 
@@ -208,8 +206,8 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
       await api(`/api/policy/${encodeURIComponent(policyVersion)}?profileId=${encodeURIComponent(state.profile.id)}`, { method: 'DELETE' });
       setPolicyVersion(null);
       await onChanged();
-      onToast('Policy removed. All confirmed time is now unclassified; confirmed time did not change.');
-    } catch (error) { onError(error instanceof Error ? error.message : 'Could not remove policy'); }
+      onToast(t('modal.policyRemoved'));
+    } catch (error) { onError(error instanceof Error ? error.message : t('modal.policyRemoveError')); }
     finally { setBusy(false); }
   };
 
@@ -218,12 +216,12 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="sources-title" tabIndex={-1} ref={dialogRef} onKeyDown={handleDialogKeyDown}>
         <header className="modal-head">
           <div>
-            <p className="step-label modal-eyebrow">Workspace settings</p>
-            <h2 id="sources-title">Sources &amp; policy</h2>
+            <p className="step-label modal-eyebrow">{t('modal.eyebrow')}</p>
+            <h2 id="sources-title">{t('modal.title')}</h2>
           </div>
-          <button type="button" className="icon-button modal-close" aria-label="Close" onClick={onClose}>Close</button>
+          <button type="button" className="icon-button modal-close" aria-label={t('common.close')} onClick={onClose}>{t('common.close')}</button>
         </header>
-        <div className="modal-tabs" role="tablist" aria-label="Sources and policy sections">
+        <div className="modal-tabs" role="tablist" aria-label={t('modal.tabsAria')}>
           {TAB_ORDER.map((value, index) => (
             <button
               key={value}
@@ -235,67 +233,67 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
               onClick={() => setTab(value)}
               onKeyDown={(event) => handleTabKeyDown(event, index)}
             >
-              {TAB_LABELS[value]}
+              {tabLabel(value)}
             </button>
           ))}
         </div>
 
         {tab === 'sources' && (
           <div className="modal-body">
-            <h3>Known sources in this profile</h3>
+            <h3>{t('modal.knownSources')}</h3>
             <div className="source-cards">
-              {state.sources.length === 0 && <p className="micro-copy">No sources yet. Add notes or import a CSV below.</p>}
+              {state.sources.length === 0 && <p className="micro-copy">{t('modal.noSources')}</p>}
               {state.sources.map((source) => (
                 <article key={source.id} className={`source-card ${source.lastError ? 'has-error' : ''}`}>
                   <div className="source-card-head">
                     <strong>{source.type}</strong>
                     <span className={`state-badge ${source.hidden ? 'is-pinned' : source.enabled ? 'is-ok' : 'is-off'}`}>
-                      {source.hidden ? 'Pinned exclusion' : source.enabled ? 'Enabled' : 'Disconnected'}
+                      {source.hidden ? t('modal.source.pinned') : source.enabled ? t('modal.source.enabled') : t('modal.source.disconnected')}
                     </span>
                   </div>
                   <code>{source.locator}</code>
-                  <p>Parser {source.parserVersion} · {source.coverage.records} record(s) · covers {source.coverage.first ? `${formatLocal(source.coverage.first, state.profile.timezone)} → ${formatLocal(source.coverage.last ?? source.coverage.first, state.profile.timezone)}` : 'nothing yet'}</p>
-                  {source.lastError && <p className="error-inline">Unreadable: {source.lastError}</p>}
+                  <p>{t('modal.source.parser', { version: source.parserVersion, records: source.coverage.records, range: source.coverage.first ? `${formatLocal(source.coverage.first, state.profile.timezone, locale)} → ${formatLocal(source.coverage.last ?? source.coverage.first, state.profile.timezone, locale)}` : t('modal.source.nothing') })}</p>
+                  {source.lastError && <p className="error-inline">{t('modal.source.unreadable', { error: source.lastError })}</p>}
                   {source.coverage.warnings.length > 0 && <ul className="source-warnings">{source.coverage.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
                 </article>
               ))}
             </div>
 
-            <h3>Discovery — availability only</h3>
+            <h3>{t('modal.discovery')}</h3>
             <div className="discovery-list">
               {candidates.map((candidate) => (
                 <div key={`${candidate.type}:${candidate.locator}`} className="discovery-row">
-                  <div><strong>{candidate.type}</strong> · {candidate.available ? 'Available on this machine' : 'Not found'}<br /><code>{candidate.locator}</code><p>{candidate.summary}</p></div>
-                  <button type="button" className="text-button" onClick={() => { setType(candidate.type); setLocator(candidate.locator); setPreview(null); setConsent(false); }}>Use path</button>
+                  <div><strong>{sourceTypeLabel(candidate.type)}</strong> · {candidate.available ? t('modal.available') : t('modal.notFound')}<br /><code>{candidate.locator}</code><p>{candidate.summary}</p></div>
+                  <button type="button" className="text-button" onClick={() => { setType(candidate.type); setLocator(candidate.locator); setPreview(null); setConsent(false); }}>{t('modal.usePath')}</button>
                 </div>
               ))}
             </div>
 
-            <h3>Import a local source</h3>
+            <h3>{t('modal.importSource')}</h3>
             <form className="import-form" onSubmit={(event) => { event.preventDefault(); void runImport(); }}>
-              <label>Source type
+              <label>{t('modal.sourceType')}
                 <select value={type} onChange={(event) => { setType(event.target.value); setPreview(null); }}>
-                  {IMPORT_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+                  {IMPORT_TYPES.map((item) => <option key={item.value} value={item.value}>{sourceTypeLabel(item.value)}</option>)}
                 </select>
               </label>
-              <label className="span-2">Local path (must be inside an approved canonical root)
-                <input required value={locator} placeholder="/absolute/path/to/file-or-folder" onChange={(event) => { setLocator(event.target.value); setPreview(null); }} />
+              <label className="span-2">{t('modal.localPath')}
+                <input required value={locator} placeholder={t('modal.localPathPlaceholder')} onChange={(event) => { setLocator(event.target.value); setPreview(null); }} />
               </label>
-              <label className="inline-check"><input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} /> Pin as hidden personal source</label>
+              <label className="inline-check"><input type="checkbox" checked={hidden} onChange={(event) => setHidden(event.target.checked)} /> {t('modal.pinHidden')}</label>
               <div className="form-actions span-2">
-                <button type="button" className="secondary-button" onClick={() => { void runPreview(); }}>Preview access</button>
-                <button type="submit" className="primary-button" disabled={busy}>Import source</button>
+                <button type="button" className="secondary-button" onClick={() => { void runPreview(); }}>{t('modal.previewAccess')}</button>
+                <button type="submit" className="primary-button" disabled={busy}>{t('modal.importButton')}</button>
               </div>
               {preview && (
                 <div className="preview-access span-2">
-                  <strong>{preview.available ? 'Readable' : 'Unavailable'} — {preview.summary}</strong>
-                  <p>This reader would access:</p>
+                  <strong>{preview.available ? t('modal.readable') : t('modal.unavailable')} — {preview.summary}</strong>
+                  <p>{t('modal.wouldAccess')}</p>
                   <ul>{preview.wouldAccess.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
                 </div>
               )}
               <label className="inline-check span-2 consent-line">
                 <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-                I consent to Daydiff reading this local path. Source files stay read-only; only selected, redacted excerpts are indexed.
+                {t('modal.consent')}
               </label>
             </form>
           </div>
@@ -303,56 +301,56 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
 
         {tab === 'policy' && (
           <div className="modal-body">
-            <h3>Versioned policy register</h3>
-            <p className="micro-copy">No default policy ships. Without one, confirmed entries stay UNCLASSIFIED. Suggested and approved treatment remain separate fields; Release A never fills approved treatment.</p>
+            <h3>{t('modal.policyTitle')}</h3>
+            <p className="micro-copy">{t('modal.policyNote')}</p>
             <div className="policy-status">
-              <span>{policyVersion ? `Active policy: ${policyVersion}` : 'No policy configured'}</span>
-              {policyVersion && <button type="button" className="text-button danger" disabled={busy} onClick={() => { void removePolicy(); }}>Remove policy</button>}
+              <span>{policyVersion ? t('modal.activePolicy', { version: policyVersion }) : t('modal.noPolicy')}</span>
+              {policyVersion && <button type="button" className="text-button danger" disabled={busy} onClick={() => { void removePolicy(); }}>{t('modal.removePolicy')}</button>}
             </div>
-            <label className="file-button">Load policy JSON file
+            <label className="file-button">{t('modal.loadPolicyFile')}
               <input type="file" accept="application/json,.json" onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;
                 void file.text().then((text) => setPolicyText(text));
               }} />
             </label>
-            <label>Policy JSON
+            <label>{t('modal.policyJson')}
               <textarea className="policy-editor" rows={18} spellCheck={false} value={policyText} onChange={(event) => setPolicyText(event.target.value)} />
             </label>
-            <button type="button" className="primary-button" disabled={busy} onClick={() => { void importPolicy(); }}>Validate & import policy</button>
+            <button type="button" className="primary-button" disabled={busy} onClick={() => { void importPolicy(); }}>{t('modal.validatePolicy')}</button>
           </div>
         )}
 
         {tab === 'jira' && (
           <div className="modal-body">
-            <h3>Jira Cloud worklog delivery</h3>
-            <p className="micro-copy">Release B integration. Credentials are read only from <code>JIRA_BASE_URL</code>, <code>JIRA_EMAIL</code> and <code>JIRA_API_TOKEN</code>; the token is never stored or displayed. Every draft shows its exact destination and payload, approval is a separate human click, and nothing is sent until you submit an approved entry. Timeouts become UNKNOWN and must be reconciled before any retry.</p>
+            <h3>{t('modal.jiraTitle')}</h3>
+            <p className="micro-copy">{t('modal.jiraNote', { base: 'JIRA_BASE_URL', email: 'JIRA_EMAIL', token: 'JIRA_API_TOKEN' })}</p>
             <div className="policy-status">
               <span>
                 {jiraStatus?.verified
-                  ? `Verified: ${jiraStatus.account?.displayName} · ${jiraStatus.account?.siteUrl}`
+                  ? t('modal.jiraVerified', { name: jiraStatus.account?.displayName ?? '', site: jiraStatus.account?.siteUrl ?? '' })
                   : jiraStatus?.environmentConfigured
-                    ? 'Jira environment configured, connection not verified or has issues'
-                    : 'Jira environment not configured'}
+                    ? t('modal.jiraEnvNotVerified')
+                    : t('modal.jiraNotConfigured')}
               </span>
               <button type="button" className="secondary-button" disabled={jiraBusy || !jiraStatus?.environmentConfigured}
-                onClick={() => { void jiraAction('Jira connection verified.', '/api/jira/verify', {}, (result) => (result.verified ? 'Jira connection verified.' : 'Jira connection has blocking issues; review them below.')); }}>
-                Verify connection
+                onClick={() => { void jiraAction(t('modal.jiraVerifiedToast'), '/api/jira/verify', {}, (result) => (result.verified ? t('modal.jiraVerifiedToast') : t('modal.jiraIssuesToast'))); }}>
+                {t('modal.verifyConnection')}
               </button>
             </div>
             {!jiraStatus?.environmentConfigured && (
               <div className="preview-access">
-                <strong>Local mock option</strong>
-                <p>Start the Docker mock with <code>npm run docker:jira:up</code>, then launch the server with the mock environment variables from <code>docs/jira-integration.md</code>. The mock is synthetic, not a real Jira connection.</p>
+                <strong>{t('modal.mockTitle')}</strong>
+                <p>{t('modal.mockNote', { command: 'npm run docker:jira:up', doc: 'docs/jira-integration.md' })}</p>
               </div>
             )}
             {jiraStatus && (
               <div className="jira-status-grid">
-                <span><strong>Site</strong> {jiraStatus.baseUrl ?? 'not configured'}</span>
-                <span><strong>Account</strong> {jiraStatus.account ? `${jiraStatus.account.displayName} (${jiraStatus.account.accountId})` : 'not verified'}</span>
-                <span><strong>Time tracking</strong> {jiraStatus.account ? (jiraStatus.account.timeTrackingEnabled ? 'enabled' : 'disabled') : 'unknown'}</span>
-                <span><strong>Permissions</strong> {jiraStatus.account ? `Browse ${jiraStatus.account.permissions.BROWSE_PROJECTS ? 'yes' : 'no'} · Work ${jiraStatus.account.permissions.WORK_ON_ISSUES ? 'yes' : 'no'}` : 'unknown'}</span>
-                {jiraStatus.account?.timeZone && <span><strong>User timezone</strong> {jiraStatus.account.timeZone}</span>}
+                <span><strong>{t('modal.site')}</strong> {jiraStatus.baseUrl ?? t('modal.notConfigured')}</span>
+                <span><strong>{t('modal.account')}</strong> {jiraStatus.account ? `${jiraStatus.account.displayName} (${jiraStatus.account.accountId})` : t('modal.notVerified')}</span>
+                <span><strong>{t('modal.timeTracking')}</strong> {jiraStatus.account ? (jiraStatus.account.timeTrackingEnabled ? t('modal.enabled') : t('modal.disabled')) : t('common.unknown')}</span>
+                <span><strong>{t('modal.permissions')}</strong> {jiraStatus.account ? `${t('modal.browse', { value: jiraStatus.account.permissions.BROWSE_PROJECTS ? t('common.yes') : t('common.no') })} · ${t('modal.work', { value: jiraStatus.account.permissions.WORK_ON_ISSUES ? t('common.yes') : t('common.no') })}` : t('common.unknown')}</span>
+                {jiraStatus.account?.timeZone && <span><strong>{t('modal.userTimezone')}</strong> {jiraStatus.account.timeZone}</span>}
               </div>
             )}
             {jiraStatus && (jiraStatus.issues.length > 0 || jiraStatus.warnings.length > 0) && (
@@ -363,45 +361,45 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
             )}
             <div className="form-actions">
               <button type="button" className="primary-button" disabled={jiraBusy || !jiraStatus?.verified}
-                onClick={() => { void jiraAction('Jira drafts prepared.', '/api/jira/proposals', { selectionId: state.selection.id, locale: state.profile.locale }, (result) => `${(result.deliveries as unknown[] | undefined)?.length ?? 0} Jira draft(s) prepared. Human approval is required.`); }}>
-                Prepare drafts from current selection
+                onClick={() => { void jiraAction(t('modal.prepareDraftsToast', { count: 0 }), '/api/jira/proposals', { selectionId: state.selection.id, locale }, (result) => t('modal.prepareDraftsToast', { count: (result.deliveries as unknown[] | undefined)?.length ?? 0 })); }}>
+                {t('modal.prepareDrafts')}
               </button>
-              <span className="micro-copy">Only confirmed time with reviewed start, resolved overlaps and accessible issues produces drafts.</span>
+              <span className="micro-copy">{t('modal.prepareDraftsNote')}</span>
             </div>
-            <h3>Local delivery journal</h3>
-            {jiraDeliveries.length === 0 && <p className="micro-copy">No Jira delivery drafts yet.</p>}
+            <h3>{t('modal.deliveryJournal')}</h3>
+            {jiraDeliveries.length === 0 && <p className="micro-copy">{t('modal.noDeliveries')}</p>}
             <div className="jira-delivery-list">
               {jiraDeliveries.map((delivery) => {
                 const preflight = jiraPreflights[delivery.id];
                 return (
                   <article key={delivery.id} className="jira-delivery-card">
                     <div className="source-card-head">
-                      <strong>{delivery.issueKey} · {delivery.operation === 'UPDATE' ? 'Correction' : 'New worklog'} · {Math.round(delivery.durationSeconds / 60)} min</strong>
+                      <strong>{delivery.issueKey} · {delivery.operation === 'UPDATE' ? t('modal.correction') : t('modal.newWorklog')} · {t('modal.minutesShort', { minutes: Math.round(delivery.durationSeconds / 60) })}</strong>
                       <span className={`state-badge jira-state-${delivery.state.toLowerCase()}`}>{delivery.state}</span>
                     </div>
                     <p>{delivery.description}</p>
                     <div className="jira-meta-grid">
-                      <span><strong>Destination</strong> {delivery.destination}</span>
-                      <span><strong>Account</strong> {delivery.accountId}</span>
-                      <span><strong>Started</strong> {delivery.startedAt ?? 'missing — cannot send'}</span>
-                      <span><strong>Work date</strong> {delivery.workDate}</span>
-                      <span><strong>Payload digest</strong> <code>{delivery.payloadDigest.slice(0, 16)}…</code></span>
-                      <span><strong>Remote ID</strong> {delivery.remoteId ?? 'none'}</span>
-                      <span><strong>Attempts</strong> {delivery.attempts}</span>
-                      <span><strong>Approval</strong> {delivery.approvalTime ? `${delivery.approvedBy ?? 'local'} at ${delivery.approvalTime}` : 'not approved'}</span>
+                      <span><strong>{t('modal.destination')}</strong> {delivery.destination}</span>
+                      <span><strong>{t('modal.account')}</strong> {delivery.accountId}</span>
+                      <span><strong>{t('modal.started')}</strong> {delivery.startedAt ?? t('modal.missingStart')}</span>
+                      <span><strong>{t('modal.workDate')}</strong> {delivery.workDate}</span>
+                      <span><strong>{t('modal.payloadDigest')}</strong> <code>{delivery.payloadDigest.slice(0, 16)}…</code></span>
+                      <span><strong>{t('modal.remoteId')}</strong> {delivery.remoteId ?? t('common.none')}</span>
+                      <span><strong>{t('modal.attempts')}</strong> {delivery.attempts}</span>
+                      <span><strong>{t('modal.approval')}</strong> {delivery.approvalTime ? `${delivery.approvedBy ?? 'local'} · ${delivery.approvalTime}` : t('modal.notApproved')}</span>
                     </div>
                     {delivery.lastError && <p className="error-inline"><strong>{delivery.lastErrorCode}</strong> · {delivery.lastError}</p>}
                     <details className="evidence-chip">
-                      <summary>Exact Jira payload (ADF comment, duration, start, adjustEstimate)</summary>
+                      <summary>{t('modal.exactPayload')}</summary>
                       <pre className="jira-payload">{JSON.stringify(delivery.payload, null, 2)}</pre>
                     </details>
                     {preflight && (
                       <div className={`jira-preflight ${preflight.eligible ? 'is-ok' : 'is-blocked'}`}>
-                        <strong>{preflight.eligible ? 'Preflight passed' : 'Preflight blocked'}</strong>
-                        {preflight.issue && <span> · {preflight.issue.key} {preflight.issue.summary} · remaining estimate {preflight.issue.remainingEstimateSeconds ?? 'unknown'} s</span>}
+                        <strong>{preflight.eligible ? t('modal.preflightPassed') : t('modal.preflightBlocked')}</strong>
+                        {preflight.issue && <span> · {preflight.issue.key} {preflight.issue.summary} · {t('modal.remainingEstimate', { seconds: preflight.issue.remainingEstimateSeconds ?? t('common.unknown') })}</span>}
                         {preflight.issues.map((issue) => <p key={`${issue.code}:${issue.message}`}><strong>{issue.code}</strong> · {issue.message}</p>)}
                         {preflight.warnings.map((warning) => <p key={warning}>{warning}</p>)}
-                        {preflight.remoteMatches.map((match) => <p key={match.id}>Likely remote match: worklog {match.id} started {match.started} · {match.timeSpentSeconds} s</p>)}
+                        {preflight.remoteMatches.map((match) => <p key={match.id}>{t('modal.likelyRemoteMatch', { id: match.id, started: match.started, seconds: match.timeSpentSeconds })}</p>)}
                       </div>
                     )}
                     <div className="jira-actions">
@@ -412,49 +410,49 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
                             const result = await api<{ preflight: JiraPreflight }>('/api/jira/preflight', { method: 'POST', body: { profileId: state.profile.id, deliveryId: delivery.id } });
                             setJiraPreflights((current) => ({ ...current, [delivery.id]: result.preflight }));
                             await loadJira();
-                          } catch (error) { onError(error instanceof Error ? error.message : 'Preflight failed'); }
+                          } catch (error) { onError(error instanceof Error ? error.message : t('modal.preflightError')); }
                           finally { setJiraBusy(false); }
-                        }}>Preflight</button>
+                        }}>{t('modal.preflight')}</button>
                       {delivery.state === 'DRAFT' && (
                         <button type="button" className="primary-button compact" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Draft approved by local user. Payload is locked; submit requires a separate action.', '/api/jira/approve', { deliveryId: delivery.id }); }}>
-                          Approve draft
+                          onClick={() => { void jiraAction(t('modal.approvedToast'), '/api/jira/approve', { deliveryId: delivery.id }); }}>
+                          {t('modal.approveDraft')}
                         </button>
                       )}
                       {delivery.state === 'APPROVED' && (
                         <button type="button" className="primary-button compact" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Submission attempted.', '/api/jira/submit', { deliveryId: delivery.id }, (result) => result.outcome === 'SUBMITTED' ? `Submitted to Jira as worklog ${(result.delivery as JiraDelivery).remoteId}.` : `Submission outcome: ${String(result.outcome)}. ${result.error ? String((result.error as { message?: string }).message ?? '') : ''}`); }}>
-                          Submit approved to Jira
+                          onClick={() => { void jiraAction(t('modal.submitApproved'), '/api/jira/submit', { deliveryId: delivery.id }, (result) => result.outcome === 'SUBMITTED' ? t('modal.submittedToast', { id: (result.delivery as JiraDelivery).remoteId ?? '' }) : t('modal.outcome', { outcome: String(result.outcome), message: result.error ? String((result.error as { message?: string }).message ?? '') : '' })); }}>
+                          {t('modal.submitApproved')}
                         </button>
                       )}
                       {['UNKNOWN', 'SENDING', 'FAILED', 'APPROVED', 'DRAFT'].includes(delivery.state) && (
                         <button type="button" className="text-button" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Reconciled with remote worklogs.', '/api/jira/reconcile', { deliveryId: delivery.id }, (result) => String(result.message ?? 'Reconciled.')); }}>
-                          Reconcile (no POST)
+                          onClick={() => { void jiraAction(t('modal.reconciledToast'), '/api/jira/reconcile', { deliveryId: delivery.id }, () => t('modal.reconciledToast')); }}>
+                          {t('modal.reconcile')}
                         </button>
                       )}
                       {(delivery.state === 'APPROVED' || delivery.state === 'DRAFT') && (delivery.lastErrorCode === 'REMOTE_MATCH' || preflight?.remoteMatches.length) && (
                         <button type="button" className="text-button" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Linked existing remote worklog; no new POST was made.', '/api/jira/reconcile', { deliveryId: delivery.id, linkExisting: true }, (result) => String(result.message ?? 'Linked.')); }}>
-                          Link existing remote worklog
+                          onClick={() => { void jiraAction(t('modal.linkedToast'), '/api/jira/reconcile', { deliveryId: delivery.id, linkExisting: true }, () => t('modal.linkedToast')); }}>
+                          {t('modal.linkExisting')}
                         </button>
                       )}
                       {delivery.state === 'FAILED' && (
                         <button type="button" className="text-button" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Reopened as DRAFT; fresh approval required.', '/api/jira/reopen', { deliveryId: delivery.id }); }}>
-                          Reopen as draft
+                          onClick={() => { void jiraAction(t('modal.reopenedToast'), '/api/jira/reopen', { deliveryId: delivery.id }); }}>
+                          {t('modal.reopen')}
                         </button>
                       )}
                       {delivery.state === 'SUBMITTED' && (
                         <button type="button" className="text-button" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Correction draft prepared.', '/api/jira/correction', { deliveryId: delivery.id, locale: state.profile.locale }, () => 'Correction draft prepared; human approval is required before any remote update.'); }}>
-                          Prepare correction
+                          onClick={() => { void jiraAction(t('modal.correctionToast'), '/api/jira/correction', { deliveryId: delivery.id, locale }, () => t('modal.correctionToast')); }}>
+                          {t('modal.prepareCorrection')}
                         </button>
                       )}
                       {['DRAFT', 'APPROVED', 'FAILED'].includes(delivery.state) && (
                         <button type="button" className="text-button danger" disabled={jiraBusy}
-                          onClick={() => { void jiraAction('Delivery discarded; nothing was sent.', '/api/jira/discard', { deliveryId: delivery.id }); }}>
-                          Discard
+                          onClick={() => { void jiraAction(t('modal.discardedToast'), '/api/jira/discard', { deliveryId: delivery.id }); }}>
+                          {t('modal.discard')}
                         </button>
                       )}
                     </div>
@@ -467,81 +465,81 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
 
         {tab === 'data' && (
           <div className="modal-body">
-            <h3>SQLite storage</h3>
+            <h3>{t('modal.storageTitle')}</h3>
             {storage && (
               <div className="storage-panel">
                 <div className="jira-status-grid">
-                  <span><strong>Total on disk</strong> {formatBytes(storage.totalBytes)}</span>
-                  <span><strong>Database</strong> {formatBytes(storage.databaseBytes)}</span>
-                  <span><strong>WAL / SHM</strong> {formatBytes(storage.walBytes)} / {formatBytes(storage.shmBytes)}</span>
-                  <span><strong>Journal / sync</strong> {storage.journalMode} · {storage.synchronous === 1 ? 'NORMAL' : storage.synchronous}</span>
-                  <span><strong>Pages</strong> {storage.pageCount} × {storage.pageSize} B · free {storage.freelistPages}</span>
-                  <span><strong>Auto-vacuum</strong> {storage.autoVacuum === 2 ? 'INCREMENTAL' : storage.autoVacuum === 1 ? 'FULL' : 'NONE (run vacuum)'}</span>
+                  <span><strong>{t('modal.totalOnDisk')}</strong> {formatBytes(storage.totalBytes)}</span>
+                  <span><strong>{t('modal.database')}</strong> {formatBytes(storage.databaseBytes)}</span>
+                  <span><strong>{t('modal.walShm')}</strong> {formatBytes(storage.walBytes)} / {formatBytes(storage.shmBytes)}</span>
+                  <span><strong>{t('modal.journalSync')}</strong> {storage.journalMode} · {storage.synchronous === 1 ? 'NORMAL' : storage.synchronous}</span>
+                  <span><strong>{t('modal.pages')}</strong> {storage.pageCount} × {storage.pageSize} B · {t('modal.freePages', { count: storage.freelistPages })}</span>
+                  <span><strong>{t('modal.autoVacuum')}</strong> {storage.autoVacuum === 2 ? t('modal.autoVacuumIncremental') : storage.autoVacuum === 1 ? t('modal.autoVacuumFull') : t('modal.autoVacuumNone')}</span>
                 </div>
                 {storage.profiles.map((profile) => (
                   <p key={profile.profileId} className="micro-copy">
-                    Profile {profile.profileId}: {profile.evidence} evidence · {profile.activities} activities · {profile.timeEntries} time entries · {profile.allocations} allocations · {profile.reports} reports · {profile.selections} selections · {profile.jiraDeliveries} Jira deliveries
+                    {t('modal.profileStorage', { id: profile.profileId, evidence: profile.evidence, activities: profile.activities, timeEntries: profile.timeEntries, allocations: profile.allocations, reports: profile.reports, selections: profile.selections, deliveries: profile.jiraDeliveries })}
                   </p>
                 ))}
                 <details className="evidence-chip">
-                  <summary>Table sizes ({storage.tables.length} tables)</summary>
+                  <summary>{t('modal.tableSizes', { count: storage.tables.length })}</summary>
                   <div className="storage-tables">
-                    {storage.tables.map((table) => <span key={table.table}><code>{table.table}</code> {table.rows} rows{table.bytes !== null ? ` · ${formatBytes(table.bytes)}` : ''}</span>)}
+                    {storage.tables.map((table) => <span key={table.table}><code>{table.table}</code> {t('modal.rows', { count: table.rows })}{table.bytes !== null ? ` · ${formatBytes(table.bytes)}` : ''}</span>)}
                   </div>
                 </details>
                 <ul className="storage-notes">{storage.notes.map((note) => <li key={note}>{note}</li>)}</ul>
                 <div className="form-actions">
-                  <button type="button" className="secondary-button" disabled={busy} onClick={() => { void compact(false); }}>Optimize & checkpoint WAL</button>
-                  <button type="button" className="secondary-button" disabled={busy} onClick={() => { void compact(true); }}>Vacuum & reclaim space</button>
+                  <button type="button" className="secondary-button" disabled={busy} onClick={() => { void compact(false); }}>{t('modal.optimizeWal')}</button>
+                  <button type="button" className="secondary-button" disabled={busy} onClick={() => { void compact(true); }}>{t('modal.vacuumSpace')}</button>
                 </div>
-                <p className="micro-copy">Vacuum rewrites the local database file to reclaim free pages; it may take a moment on large databases. Source files and exports are untouched.</p>
+                <p className="micro-copy">{t('modal.vacuumNote')}</p>
               </div>
             )}
             <section className="danger-zone">
-              <h3>Retention cutoff</h3>
-              <p className="micro-copy">Deletes indexed evidence older than the cutoff, removes its excerpts and cached snippets, and marks dependent outputs stale. Original source files are never deleted.</p>
+              <h3>{t('modal.retentionTitle')}</h3>
+              <p className="micro-copy">{t('modal.retentionNote')}</p>
               <div className="inline-form">
-                <label>Delete evidence before (UTC instant)
+                <label>{t('modal.retentionLabel')}
                   <input value={before} onChange={(event) => setBefore(event.target.value)} />
                 </label>
                 <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
                   setBusy(true);
                   try {
                     const result = await api<{ deleted: number }>('/api/retention/delete-before', { method: 'POST', body: { profileId: state.profile.id, before } });
-                    await onChanged(); onToast(`Deleted ${result.deleted} indexed evidence item(s). Affected outputs are stale.`);
-                  } catch (error) { onError(error instanceof Error ? error.message : 'Retention delete failed'); }
+                    await onChanged(); onToast(t('modal.retentionToast', { count: result.deleted }));
+                  } catch (error) { onError(error instanceof Error ? error.message : t('modal.retentionError')); }
                   finally { setBusy(false); }
-                }}>Apply retention cutoff</button>
+                }}>{t('modal.applyRetention')}</button>
               </div>
             </section>
             <section className="danger-zone">
-              <h3>Rebuild index</h3>
-              <p className="micro-copy">Rebuilds activities and evidence from enabled consented sources. Manual edits and manual activities are discarded; source files are untouched. Export anything you need first.</p>
+              <h3>{t('modal.rebuildTitle')}</h3>
+              <p className="micro-copy">{t('modal.rebuildNote')}</p>
               <button type="button" className="secondary-button" disabled={busy} onClick={async () => {
                 setBusy(true);
                 try {
                   const result = await api<{ sources: number; imported: number }>('/api/profile/rebuild', { method: 'POST', body: { profileId: state.profile.id } });
-                  await onChanged(); onToast(`Rebuilt index from ${result.sources} source(s), ${result.imported} new record(s).`);
-                } catch (error) { onError(error instanceof Error ? error.message : 'Rebuild failed'); }
+                  await onChanged(); onToast(t('modal.rebuiltToast', { sources: result.sources, imported: result.imported }));
+                } catch (error) { onError(error instanceof Error ? error.message : t('modal.rebuildError')); }
                 finally { setBusy(false); }
-              }}>Rebuild index from sources</button>
+              }}>{t('modal.rebuild')}</button>
             </section>
             <section className="danger-zone">
-              <h3>Purge this profile</h3>
-              <p className="micro-copy">Removes this profile's database records. Source files, exports and previously delivered records are not recalled or deleted. Release A has no remote writes.</p>
-              <label className="inline-check"><input type="checkbox" checked={purgeConfirm} onChange={(event) => setPurgeConfirm(event.target.checked)} /> I understand purge is irreversible for this local profile</label>
+              <h3>{t('modal.purgeTitle')}</h3>
+              <p className="micro-copy">{t('modal.purgeNote')}</p>
+              <label className="inline-check"><input type="checkbox" checked={purgeConfirm} onChange={(event) => setPurgeConfirm(event.target.checked)} /> {t('modal.purgeConfirm')}</label>
               <button type="button" className="danger-button" disabled={!purgeConfirm || busy} onClick={async () => {
                 setBusy(true);
                 try {
                   await api('/api/profile/purge', { method: 'POST', body: { profileId: state.profile.id, confirm: true } });
-                  onClose(); await onPurged(); onToast('Profile purged from this local database.');
-                } catch (error) { onError(error instanceof Error ? error.message : 'Purge failed'); }
+                  onClose(); await onPurged(); onToast(t('modal.purgedToast'));
+                } catch (error) { onError(error instanceof Error ? error.message : t('modal.purgeError')); }
                 finally { setBusy(false); }
-              }}>Purge profile data</button>
+              }}>{t('modal.purge')}</button>
             </section>
             <div className="encryption-note">
-              <strong>Encryption boundary</strong>
-              <p>The SQLite database is stored as a local file with owner-only permissions, not encrypted at rest. Use full-disk encryption and OS account protection for at-rest confidentiality.</p>
+              <strong>{t('modal.encryptionTitle')}</strong>
+              <p>{t('modal.encryptionNote')}</p>
             </div>
           </div>
         )}
