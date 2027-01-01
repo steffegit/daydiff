@@ -5,13 +5,13 @@ import { Badge } from './components/ui/badge.js';
 import { Button } from './components/ui/button.js';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card.js';
 import { Checkbox } from './components/ui/checkbox.js';
-import { Disclosure } from './components/ui/disclosure.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './components/ui/dropdown-menu.js';
 import { Input } from './components/ui/input.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
 import { Tooltip } from './components/ui/tooltip.js';
 import { cn } from './components/ui/utils.js';
 import { useI18n } from './i18n.js';
+import { SnippetChatDialog } from './SnippetChatDialog.js';
 import { formatLocal } from './time.js';
 
 interface Props {
@@ -29,9 +29,10 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
   const sourceLabel = (type: string | undefined): string => type ? t(`source.type.${type}` as 'source.type.text') : t('threads.sourceFallback');
   const [filter, setFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null);
   const [inspected, setInspected] = useState<Record<string, { excerpt: string; locator: string } | 'loading' | 'error'>>({});
   const listRef = useRef<HTMLDivElement>(null);
+  const chatTriggerRef = useRef<HTMLElement | null>(null);
   const sources = new Map(state.sources.map((source) => [source.id, source]));
   const excludedEvidence = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -53,14 +54,6 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
   });
   const selectable = visible.filter((evidence) => !isPinned(evidence));
   const sourceTypes: string[] = [...new Set(state.threads.map((evidence) => sources.get(evidence.sourceId)?.type).filter((value): value is NonNullable<typeof value> => value !== undefined))];
-
-  const toggleExpanded = (id: string): void => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  };
 
   const inspect = async (id: string): Promise<void> => {
     setInspected((current) => ({ ...current, [id]: 'loading' }));
@@ -86,6 +79,8 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
     const next = items[index + (event.key === 'ArrowDown' ? 1 : -1)];
     next?.focus();
   };
+
+  const activeEvidence = activeEvidenceId ? state.threads.find((evidence) => evidence.id === activeEvidenceId) ?? null : null;
 
   return (
     <Card className="threads-panel scroll-mt-24" id="step-evidence" aria-labelledby="threads-heading">
@@ -163,7 +158,6 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
             const source = sources.get(evidence.sourceId);
             const pinned = isPinned(evidence);
             const checked = selectedIds.has(evidence.id);
-            const isOpen = expanded.has(evidence.id);
             const parts = evidence.metadata.parts ?? [];
             const allowedParts = selectedParts[evidence.id];
             const inspectState = inspected[evidence.id];
@@ -213,10 +207,13 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
                     variant="ghost"
                     size="sm"
                     className="thread-inspect -ml-2 text-[13.5px]"
-                    onClick={() => toggleExpanded(evidence.id)}
-                    aria-expanded={isOpen}
+                    aria-haspopup="dialog"
+                    onClick={(event) => {
+                      chatTriggerRef.current = event.currentTarget;
+                      setActiveEvidenceId(evidence.id);
+                    }}
                   >
-                    {isOpen ? t('threads.hideEvidence') : t((parts.length || 1) === 1 ? 'threads.inspectOne' : 'threads.inspectMany', { count: parts.length || 1 })}
+                    {t((parts.length || 1) === 1 ? 'threads.inspectOne' : 'threads.inspectMany', { count: parts.length || 1 })}
                   </Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -237,47 +234,29 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
                   </DropdownMenu>
                 </div>
 
-                {isOpen && (
-                  <div className="evidence-detail mt-3 space-y-2.5 border-t border-border/70 pt-3">
-                    {parts.length === 0 && <p className="snippet rounded-lg bg-muted/60 px-3 py-2 text-[13.5px] leading-relaxed text-muted-foreground">{evidence.excerpt}</p>}
-                    {parts.map((part) => {
-                      const partChecked = allowedParts === undefined ? true : allowedParts.includes(part.id);
-                      return (
-                        <div key={part.id} className="snippet-row flex items-start gap-2.5 rounded-lg border border-border/70 bg-card p-3">
-                          <Checkbox
-                            aria-label={`${part.actor} · ${formatLocal(part.timestamp, state.profile.timezone, locale)}`}
-                            checked={checked && partChecked}
-                            disabled={pinned || busy}
-                            onCheckedChange={(value) => onTogglePart(evidence, part.id, value === true)}
-                            className="mt-0.5"
-                          />
-                          <span className="min-w-0">
-                            <span className="snippet-meta block text-[12px] font-medium uppercase tracking-wide text-muted-foreground">{part.actor} · {formatLocal(part.timestamp, state.profile.timezone, locale)}</span>
-                            <span className="snippet mt-1 block text-[13.5px] leading-relaxed text-secondary-foreground">{part.text}</span>
-                          </span>
-                        </div>
-                      );
-                    })}
-                    {inspectState === 'loading' && <p className="text-[13px] text-muted-foreground">{t('threads.readingOriginal')}</p>}
-                    {inspectState === 'error' && <p className="error-inline text-[13px] text-destructive">{t('threads.originalUnavailable')}</p>}
-                    {inspectState && inspectState !== 'loading' && inspectState !== 'error' && (
-                      <div className="source-read rounded-lg border border-border bg-card p-3">
-                        <strong className="text-[13px] font-semibold">{t('threads.originalPreview')}</strong>
-                        <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{inspectState.excerpt}</p>
-                      </div>
-                    )}
-                    <Disclosure title={t('threads.technical')} className="bg-muted/30" summaryClassName="px-3 py-2 text-[13px]">
-                      <p className="native-ref break-all font-mono text-[12px] text-muted-foreground">
-                        {t('threads.nativeRef')} <code>{evidence.locator}</code>
-                      </p>
-                    </Disclosure>
-                  </div>
-                )}
               </article>
             );
           })}
         </div>
       </CardContent>
+      {activeEvidence && (
+        <SnippetChatDialog
+          key={activeEvidence.id}
+          evidence={activeEvidence}
+          state={state}
+          sourceLabel={sourceLabel(sources.get(activeEvidence.sourceId)?.type)}
+          sourceType={sources.get(activeEvidence.sourceId)?.type}
+          checked={selectedIds.has(activeEvidence.id)}
+          pinned={isPinned(activeEvidence)}
+          busy={busy}
+          allowedParts={selectedParts[activeEvidence.id]}
+          inspectState={inspected[activeEvidence.id]}
+          onTogglePart={onTogglePart}
+          onInspect={(id) => { void inspect(id); }}
+          onClose={() => setActiveEvidenceId(null)}
+          returnFocusTo={chatTriggerRef.current}
+        />
+      )}
     </Card>
   );
 }
