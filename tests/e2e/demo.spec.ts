@@ -1,0 +1,222 @@
+import { expect, test } from '@playwright/test';
+
+const ROUTE = '/?token=e2e-token&profile=work&demo=1';
+
+test('synthetic demo review journey: select, edit, localize, draft, split allocation, persist', async ({ page }) => {
+  const externalRequests: string[] = [];
+  page.on('request', (request) => {
+    const host = new URL(request.url()).hostname;
+    if (host !== '127.0.0.1' && host !== 'localhost') externalRequests.push(request.url());
+  });
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await expect(page.locator('.date-caption')).toContainText('Fri, 8 Jan 2027');
+  await expect(page.locator('.date-caption')).toContainText('Europe/Bucharest · 2 h 45 min confirmed');
+  await expect(page.locator('.summary-strip')).toContainText('Selected items4');
+  await expect(page.locator('.summary-strip')).toContainText('Confirmed time2 h 45 min');
+  await expect(page.locator('.summary-strip')).toContainText('Unmatched1');
+
+  // Pinned personal evidence stays outside select-all and shows as excluded, never in activity totals.
+  const pinned = page.locator('.thread-card.is-pinned');
+  await expect(pinned).toHaveCount(1);
+  await expect(pinned.locator('input[type="checkbox"]').first()).toBeDisabled();
+  await expect(pinned.locator('input[type="checkbox"]').first()).not.toBeChecked();
+  await page.getByRole('button', { name: /Select all in filter/ }).click();
+  await expect(page.locator('.threads-panel .count-chip')).toHaveText('4 selected');
+  await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
+  await expect(page.locator('.excluded-block')).toContainText('Pinned exclusion');
+
+  // Portal activity cites both local agent threads.
+  const portal = page.locator('.activity-card').filter({ hasText: 'Drafted the customer portal validation rules' });
+  await expect(portal.locator('.evidence-chip')).toHaveCount(2);
+  await expect(portal.locator('.evidence-chip').first().locator('summary')).toContainText('APP-42');
+
+  // Partial selection of a thread's snippets is available in the picker.
+  const firstThread = page.locator('.thread-card').first();
+  await firstThread.getByRole('button', { name: /Inspect 4 snippets/ }).click();
+  await expect(firstThread.locator('.snippet-row')).toHaveCount(4);
+  await expect(firstThread.locator('.snippet-row input[type="checkbox"]').first()).toBeChecked();
+
+  // Edit title and outcome details.
+  await portal.getByRole('button', { name: 'Edit title, outcome & details' }).click();
+  await portal.getByLabel('Title', { exact: true }).fill('Drafted customer portal validation rules and field checks');
+  await portal.getByLabel('Outcome status').selectOption('drafted');
+  await portal.getByLabel('Context / next step').fill('Validation draft is ready for pilot review.');
+  await portal.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.locator('.toast')).toContainText('Activity saved');
+  await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
+
+  // Daily preview in English.
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  const preview = page.locator('.report-preview');
+  await expect(preview).toContainText('Drafted customer portal validation rules and field checks');
+  await expect(preview).not.toContainText('330');
+  await expect(preview).not.toContainText('Personal planning');
+  await expect(page.locator('.preview-meta')).toContainText('Saved locally');
+
+  // Romanian, then optional no-diacritics setting.
+  await page.locator('.language-toggle').getByRole('button', { name: 'RO' }).click();
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(preview).toContainText('Actualizare zilnică');
+  await page.getByLabel('Romanian without diacritics').check();
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(preview).toContainText('Actualizare zilnica');
+  await expect(preview).toContainText('Mai trebuie sa verific remedierea exportului.');
+
+  // Jira drafts: local only, two drafts, 135 minutes, same issue keys and no network.
+  await page.locator('.language-toggle').getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('tab', { name: 'Jira worklog drafts' }).click();
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(preview).toContainText('"sent": false');
+  const worklogText = await preview.textContent();
+  const worklog = JSON.parse(worklogText ?? '{}') as { drafts: Array<{ issueKey: string; durationSeconds: number; destination: string }>; sent: boolean };
+  expect(worklog.sent).toBe(false);
+  expect(worklog.drafts).toHaveLength(2);
+  expect(worklog.drafts.map((draft) => draft.issueKey).sort()).toEqual(['APP-42', 'OPS-17']);
+  expect(worklog.drafts.reduce((sum, draft) => sum + draft.durationSeconds, 0)).toBe(8100);
+  expect(worklog.drafts.every((draft) => draft.destination === 'jira-local-draft')).toBe(true);
+
+  // Finance CSV: three pending rows, blank approved treatment, no personal data.
+  await page.getByRole('tab', { name: 'Finance allocation' }).click();
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(preview).toContainText('work_date,entity,project,cost_center,activity_id,issue,description');
+  await expect(preview).toContainText('PENDING_REVIEW,,RON,');
+  await expect(preview).not.toContainText('Personal planning');
+  const financeText = await preview.textContent();
+  const financeLines = (financeText ?? '').trim().split(/\r?\n/);
+  expect(financeLines).toHaveLength(4);
+  expect(financeLines.slice(1).every((line) => line.includes('PENDING_REVIEW,,'))).toBe(true);
+
+  // Allocation line split: exact reconciliation, then one line becomes unclassified.
+  const allocationPanel = page.locator('.allocation-panel');
+  await expect(allocationPanel.locator('.allocation-row')).toHaveCount(3);
+  const portalAllocation = allocationPanel.locator('.allocation-row').filter({ hasText: 'APP-42' });
+  await expect(portalAllocation).toContainText('CAPEX_CANDIDATE');
+  await portalAllocation.getByRole('button', { name: 'Split line' }).click();
+  const fieldsets = portalAllocation.locator('.split-allocation-form fieldset');
+  await fieldsets.nth(0).getByLabel('Seconds').fill('3600');
+  await fieldsets.nth(0).getByLabel('Phase').fill('Build');
+  await fieldsets.nth(1).getByLabel('Seconds').fill('1800');
+  await fieldsets.nth(1).getByLabel('Phase').fill('Support');
+  await portalAllocation.getByRole('button', { name: 'Apply split' }).click();
+  await expect(page.locator('.toast')).toContainText('Allocation line split');
+  await expect(allocationPanel.locator('.allocation-row')).toHaveCount(4);
+  await expect(allocationPanel.locator('.allocation-row').filter({ hasText: 'APP-42' })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect.poll(async () => ((await preview.textContent()) ?? '').trim().split(/\r?\n/).length).toBe(5);
+  await page.screenshot({ path: 'docs/screenshots/allocation-review.png', fullPage: true });
+
+  // Regenerate the daily after the allocation split so the saved draft is current again.
+  await page.getByRole('tab', { name: 'Daily update' }).click();
+  await expect(page.getByRole('tab', { name: 'Daily update' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.output-controls select')).toHaveValue('markdown');
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(page.locator('.preview-meta')).toContainText('Saved locally');
+  await expect(page.locator('.preview-meta')).toContainText('daily · en · markdown');
+  await expect(page.locator('.report-preview')).toContainText('Drafted customer portal validation rules and field checks');
+  await page.waitForTimeout(500);
+
+  // Close and reopen: edited title, saved draft, evidence links and unresolved item persist.
+  await page.reload();
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
+  await expect(page.locator('.activity-card').filter({ hasText: 'Waiting for sample data.' })).toHaveCount(1);
+  await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' }).locator('.evidence-chip')).toHaveCount(2);
+  await expect(page.locator('.preview-meta')).toContainText('Saved locally');
+  await expect(page.locator('.report-preview')).toContainText('Drafted customer portal validation rules and field checks');
+  await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: 'docs/screenshots/review-desktop.png', fullPage: true });
+
+  expect(externalRequests).toEqual([]);
+});
+
+test('Jira delivery UI requires separate approval and submits only the approved draft to the synthetic local mock', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Sources & policy' }).click();
+  await page.getByRole('tab', { name: 'Jira delivery' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Jira environment configured');
+  await dialog.getByRole('button', { name: 'Verify connection' }).click();
+  await expect(page.locator('.toast')).toContainText('Jira connection verified');
+  await expect(dialog.locator('.policy-status')).toContainText('Verified: Demo Jira User');
+  await expect(dialog).toContainText('Time tracking enabled');
+  await expect(dialog).toContainText('Browse yes · Work yes');
+
+  await dialog.getByRole('button', { name: 'Prepare drafts from current selection' }).click();
+  await expect(page.locator('.toast')).toContainText('Jira draft(s) prepared');
+  const cards = dialog.locator('.jira-delivery-card');
+  await expect(cards).toHaveCount(2);
+  const portalCard = cards.filter({ hasText: 'APP-42' });
+  await expect(portalCard).toContainText('DRAFT');
+  await expect(portalCard).toContainText('jira:http://127.0.0.1:8090');
+  await expect(portalCard.locator('.jira-payload')).toContainText('"timeSpentSeconds": 5400');
+
+  await portalCard.getByRole('button', { name: 'Preflight' }).click();
+  await expect(portalCard.locator('.jira-preflight')).toContainText('Preflight passed');
+  await expect(portalCard.locator('.jira-preflight')).toContainText('remaining estimate 28800 s');
+  await portalCard.getByRole('button', { name: 'Approve draft' }).click();
+  await expect(page.locator('.toast')).toContainText('Draft approved by local user');
+  await expect(portalCard.locator('.state-badge')).toHaveText('APPROVED');
+  await expect(cards.filter({ hasText: 'OPS-17' }).locator('.state-badge')).toHaveText('DRAFT');
+
+  await portalCard.getByRole('button', { name: 'Submit approved to Jira' }).click();
+  await expect(page.locator('.toast')).toContainText('Submitted to Jira as worklog 20001');
+  await expect(portalCard.locator('.state-badge')).toHaveText('SUBMITTED');
+  await expect(portalCard).toContainText('20001');
+  await expect(cards.filter({ hasText: 'OPS-17' }).locator('.state-badge')).toHaveText('DRAFT');
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'docs/screenshots/jira-delivery.png', fullPage: true });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+});
+
+test('removing the project policy from the UI unclassifies all time without changing confirmed totals', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Sources & policy' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('tab', { name: 'Policy register' }).click();
+  await expect(page.locator('.policy-status')).toContainText('Active policy: DEMO-1');
+  await page.getByRole('button', { name: 'Remove policy' }).click();
+  await expect(page.locator('.toast')).toContainText('Policy removed');
+  await expect(page.locator('.policy-status')).toContainText('No policy configured');
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('tab', { name: 'Finance allocation' }).click();
+  await page.getByRole('button', { name: 'Generate preview' }).click();
+  const preview = page.locator('.report-preview');
+  await expect(preview).toContainText('UNCLASSIFIED');
+  await expect(preview).not.toContainText('CAPEX_CANDIDATE');
+  await expect(preview).not.toContainText('OPEX_CANDIDATE');
+  await expect(page.locator('.date-caption')).toContainText('2 h 45 min confirmed');
+  await expect(page.locator('.allocation-panel')).toContainText('No policy');
+});
+
+test('SQLite storage panel reports footprint and runs optimize/vacuum maintenance', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Sources & policy' }).click();
+  await page.getByRole('tab', { name: 'Retention & recovery' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('SQLite storage');
+  await expect(dialog.locator('.storage-panel')).toContainText('Total on disk');
+  await expect(dialog.locator('.storage-panel')).toContainText('WAL / SHM');
+  await expect(dialog.locator('.storage-panel')).toContainText('Profile work:');
+  await dialog.getByRole('button', { name: 'Optimize & checkpoint WAL' }).click();
+  await expect(page.locator('.toast')).toContainText('Database optimized');
+  await dialog.getByRole('button', { name: 'Vacuum & reclaim space' }).click();
+  await expect(page.locator('.toast')).toContainText('Database vacuumed');
+  await expect(dialog.locator('.storage-panel')).toContainText('INCREMENTAL');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+});
+
+test('mobile layout stacks the three review steps and remains usable', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await expect(page.locator('.threads-panel')).toBeVisible();
+  await expect(page.locator('.activities-panel')).toBeVisible();
+  await expect(page.locator('.output-panel')).toBeVisible();
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: 'docs/screenshots/review-mobile.png', fullPage: true });
+});

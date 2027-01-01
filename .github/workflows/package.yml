@@ -1,0 +1,198 @@
+name: Package desktop and portable builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }} (unsigned DMG + ZIP)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build unsigned DMG and ZIP
+        run: node scripts/package-desktop.mjs --mac dmg zip --${{ matrix.arch }}
+      - name: Smoke-test packaged app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find release -maxdepth 2 -name 'Daydiff.app' -type d | head -1)
+          test -n "$APP"
+          mkdir -p .daydiff
+          unset ELECTRON_RUN_AS_NODE
+          DAYDIFF_DESKTOP_SMOKE=1 DAYDIFF_DESKTOP_DB="$PWD/.daydiff/mac-smoke.sqlite" \
+            "$APP/Contents/MacOS/Daydiff" > smoke.log 2>&1 || { cat smoke.log; exit 1; }
+          cat smoke.log
+          grep -q 'DAYDIFF_DESKTOP_SMOKE_OK' smoke.log
+      - name: List unsigned artifacts
+        run: |
+          ls -lh release/*.dmg release/*.zip
+          file release/mac*/Daydiff.app/Contents/MacOS/Daydiff
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daydiff-macos-${{ matrix.arch }}
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  windows:
+    name: Windows x64 (NSIS installer + ZIP)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build Windows installer and ZIP
+        run: node scripts/package-desktop.mjs --win nsis zip --x64
+      - name: List artifacts
+        shell: pwsh
+        run: Get-ChildItem release | Where-Object { $_.Name -match 'win|exe|zip' } | Format-Table Name,Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daydiff-windows-x64
+          path: |
+            release/*win*.exe
+            release/*win*.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    name: Linux ${{ matrix.arch }} (AppImage, deb, rpm, tar.gz, Flatpak)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm xvfb libfuse2 flatpak flatpak-builder
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build Linux desktop packages
+        run: node scripts/package-desktop.mjs --linux AppImage deb rpm tar.gz --${{ matrix.arch }}
+      - name: Smoke-test packaged Electron app under Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP=$(find release -maxdepth 2 -path '*unpacked*/daydiff' -type f | head -1)
+          test -n "$APP"
+          chmod +x "$APP"
+          mkdir -p .daydiff
+          DAYDIFF_DESKTOP_SMOKE=1 DAYDIFF_DESKTOP_DB="$PWD/.daydiff/linux-smoke.sqlite" \
+            xvfb-run -a "$APP" --no-sandbox > smoke.log 2>&1 || { cat smoke.log; exit 1; }
+          cat smoke.log
+          grep -q 'DAYDIFF_DESKTOP_SMOKE_OK' smoke.log
+      - name: Install Flatpak runtimes
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08 org.electronjs.Electron2.BaseApp//24.08
+      - name: Build Flatpak bundle
+        run: TARGET_ARCH=${{ matrix.arch }} bash scripts/build-flatpak.sh
+      - name: List Linux artifacts
+        run: ls -lh release/*.AppImage release/*.deb release/*.rpm release/*.tar.gz release/*.flatpak
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daydiff-linux-${{ matrix.arch }}
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.rpm
+            release/*.tar.gz
+            release/*.flatpak
+          if-no-files-found: error
+          retention-days: 30
+
+  bsd-portable:
+    name: BSD portable POSIX bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Build portable POSIX/BSD tarball
+        run: npm run package:bsd
+      - name: Smoke-test portable install and demo
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TMP=$(mktemp -d)
+          tar -xzf "release/daydiff-${VERSION}-bsd-portable.tar.gz" -C "$TMP"
+          "$TMP/daydiff-${VERSION}/install.sh"
+          "$TMP/daydiff-${VERSION}/bin/daydiff" demo --no-serve --db "$TMP/smoke.sqlite" > "$TMP/demo.json"
+          node -e "const d=require(process.argv[1]); if(d.confirmedMinutes!==165||d.estimatedCost!=='330.00'||d.jiraDrafts!==2) process.exit(1); console.log('portable demo ok', d.confirmedMinutes, d.estimatedCost, d.jiraDrafts)" "$TMP/demo.json"
+          rm -rf "$TMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daydiff-bsd-portable
+          path: release/*bsd-portable.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Attach artifacts to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux, bsd-portable]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Generate checksums
+        run: |
+          cd dist-artifacts
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist-artifacts/*
+          generate_release_notes: true

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.daydiff/
+test-results/
+playwright-report/
+coverage/
+*.log
+.DS_Store
+release/
+.linux-build/
+packaging/flatpak/app/
+packaging/flatpak/build/
+packaging/flatpak/repo/
+.flatpak-builder/

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "1.0",
+  "version": "DEMO-1",
+  "entity": "Daydiff Demo SRL",
+  "reportingBasis": "Management review estimate — not an accounting determination",
+  "effectiveFrom": "2027-01-01",
+  "effectiveTo": "2027-01-31",
+  "reviewer": "Demo Controller",
+  "sourceReference": "Synthetic fixture fixtures/demo/policy-DEMO-1.json",
+  "projects": [
+    {
+      "name": "Customer Portal",
+      "entity": "Daydiff Demo SRL",
+      "costCenter": "PRODUCT",
+      "budgetCategory": "Capital budget",
+      "phase": "Build",
+      "hourlyCostRate": "120",
+      "currency": "RON"
+    },
+    {
+      "name": "Internal Operations",
+      "entity": "Daydiff Demo SRL",
+      "costCenter": "SERVICE",
+      "budgetCategory": "Operating budget",
+      "phase": "Run",
+      "hourlyCostRate": "120",
+      "currency": "RON"
+    }
+  ],
+  "rules": [
+    {
+      "project": "Customer Portal",
+      "phase": "Build",
+      "activityPattern": "portal|validation",
+      "from": "2027-01-01",
+      "to": "2027-01-31",
+      "suggestion": "CAPEX_CANDIDATE",
+      "rationale": "Synthetic DEMO-1 flags portal development within January for capital review"
+    },
+    {
+      "project": "Internal Operations",
+      "phase": "Run",
+      "activityPattern": "invoice export|export",
+      "from": "2027-01-01",
+      "to": "2027-01-31",
+      "suggestion": "OPEX_CANDIDATE",
+      "rationale": "Synthetic DEMO-1 flags routine operations for expense review"
+    }
+  ]
+}

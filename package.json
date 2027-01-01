@@ -1,0 +1,169 @@
+{
+  "name": "daydiff",
+  "version": "0.2.0",
+  "description": "Local, reviewable daily updates, timesheets and project cost allocation from work evidence.",
+  "author": {
+    "name": "Daydiff contributors",
+    "email": "maintainers@daydiff.example"
+  },
+  "homepage": "https://daydiff.example",
+  "desktopName": "daydiff.desktop",
+  "type": "module",
+  "private": true,
+  "main": "dist/node/desktop/main.js",
+  "bin": {
+    "daydiff": "dist/node/cli/main.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "demo": "tsx src/cli/main.ts demo",
+    "demo:seed": "tsx src/cli/main.ts demo --no-serve",
+    "dev": "npm run build:web && tsx src/cli/main.ts review --profile work",
+    "build": "npm run build:server && npm run build:web",
+    "build:server": "tsc -p tsconfig.build.json",
+    "build:web": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "test:docker": "npm run build && node scripts/docker-jira-smoke.mjs",
+    "docker:jira:up": "docker compose up -d --build --wait jira-mock",
+    "docker:jira:down": "docker compose down -v",
+    "start": "node dist/node/cli/main.js review --profile work",
+    "desktop": "node scripts/desktop.mjs",
+    "desktop:smoke": "node scripts/desktop.mjs --smoke",
+    "package:dir": "node scripts/package-desktop.mjs --dir",
+    "package:mac": "node scripts/package-desktop.mjs --mac dmg zip",
+    "package:win": "node scripts/package-desktop.mjs --win nsis zip",
+    "package:linux": "node scripts/package-desktop.mjs --linux AppImage deb rpm tar.gz",
+    "package:flatpak:prepare": "node scripts/prepare-flatpak.mjs",
+    "package:flatpak": "bash scripts/build-flatpak.sh",
+    "package:bsd": "npm run build && node scripts/package-portable.mjs"
+  },
+  "build": {
+    "appId": "com.daydiff.app",
+    "productName": "Daydiff",
+    "copyright": "Copyright © 2027 Daydiff contributors",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**/*"
+    ],
+    "npmRebuild": true,
+    "files": [
+      "dist/node/**/*",
+      "dist/web/**/*",
+      "migrations/**/*",
+      "fixtures/demo/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "artifactName": "daydiff-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "title": "Daydiff ${version} ${arch}",
+      "artifactName": "daydiff-${version}-mac-${arch}.${ext}",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "daydiff-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "daydiff-${version}-win-${arch}-setup.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb",
+        "rpm",
+        "tar.gz"
+      ],
+      "icon": "build/icon.png",
+      "category": "Office",
+      "synopsis": "Local work review ledger, timesheet and allocation",
+      "executableName": "daydiff",
+      "maintainer": "Daydiff contributors <maintainers@daydiff.example>",
+      "vendor": "Daydiff contributors",
+      "syncDesktopName": true,
+      "artifactName": "daydiff-${version}-linux-${arch}.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "Daydiff",
+          "Comment": "Local work review ledger, timesheet and allocation",
+          "Categories": "Office;Utility;"
+        }
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "migrations",
+    "fixtures",
+    "skills",
+    "docs",
+    "mock",
+    "scripts",
+    "build",
+    "packaging",
+    "docker-compose.yml",
+    "README.md",
+    "PROGRESS.md",
+    "PROGRESS-B.md"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "better-sqlite3": "^13.2.0",
+    "decimal.js": "^10.6.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "tsx": "^4.23.18",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12"
+  }
+}

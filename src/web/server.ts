@@ -1,0 +1,405 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import type { Audience, Locale, OutputFormat, ProfileKind, SourceType } from '../contracts.js';
+import { DaydiffService } from '../app/service.js';
+import { JiraApiError } from '../integrations/jira-client.js';
+import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
+import { sessionToken } from '../util/id.js';
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon',
+};
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+function jiraErrorStatus(code: string): number {
+  if (code === 'JIRA_NOT_CONFIGURED') return 503;
+  if (code === 'JIRA_NOT_VERIFIED' || code === 'PREFLIGHT_FAILED' || code === 'APPROVAL_REQUIRED' || code === 'RECONCILE_REQUIRED' || code === 'INVALID_STATE' || code === 'NO_CHANGES' || code === 'ACCOUNT_MISMATCH' || code === 'JIRA_SITE_CHANGED') return 409;
+  if (code === 'NOT_FOUND' || code === 'DELIVERY_NOT_FOUND' || code === 'ISSUE_NOT_FOUND') return 404;
+  if (code === 'TIMEOUT' || code === 'NETWORK' || code === 'SERVER_ERROR') return 504;
+  if (code === 'RATE_LIMITED') return 429;
+  if (code === 'AUTH_EXPIRED' || code === 'PERMISSION_DENIED' || code === 'VALIDATION') return 422;
+  return 400;
+}
+
+function errorStatus(message: string): number {
+  if (/consent/i.test(message)) return 403;
+  if (/outside the approved|symlink|canonical roots/i.test(message)) return 403;
+  if (/cross-profile/i.test(message)) return 403;
+  if (/expired|stale/i.test(message)) return 409;
+  if (/not found|missing|unavailable/i.test(message)) return 404;
+  return 400;
+}
+
+function sendJson(response: ServerResponse, status: number, value: unknown): void {
+  const body = JSON.stringify(value);
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(body);
+}
+
+async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const buffer = chunk as Buffer;
+    size += buffer.length;
+    if (size > 2 * 1024 * 1024) throw new HttpError(413, 'Request body is too large');
+    chunks.push(buffer);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected object');
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new HttpError(400, 'Request body must be valid JSON');
+  }
+}
+
+function text(value: unknown, name: string, required = true): string {
+  if (typeof value !== 'string' || (required && !value.trim())) throw new HttpError(400, `${name} is required`);
+  return typeof value === 'string' ? value : '';
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+export interface ServerOptions {
+  service: DaydiffService;
+  profileId?: string;
+  port?: number;
+  token?: string;
+  webRoot?: string;
+  fixturesRoot?: string;
+  demo?: boolean;
+}
+
+export interface RunningServer {
+  url: string;
+  port: number;
+  token: string;
+  close(): Promise<void>;
+}
+
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const { service } = options;
+  const token = options.token ?? sessionToken();
+  const webRoot = resolve(options.webRoot ?? join(process.cwd(), 'dist', 'web'));
+  const indexFile = join(webRoot, 'index.html');
+  if (!existsSync(indexFile)) throw new Error(`Web build not found at ${webRoot}. Run "npm run build:web" first.`);
+  let boundPort = options.port ?? 0;
+
+  const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const url = new URL(request.url ?? '/', `http://127.0.0.1:${boundPort}`);
+    const method = request.method ?? 'GET';
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('X-Frame-Options', 'DENY');
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+
+    if (url.pathname === '/health') { sendJson(response, 200, { ok: true }); return; }
+
+    if (url.pathname.startsWith('/api/')) {
+      if (request.headers['x-daydiff-token'] !== token) { sendJson(response, 401, { error: 'Session token is required' }); return; }
+      const origin = request.headers.origin;
+      const allowedOrigins = new Set([`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`]);
+      if (origin && !allowedOrigins.has(origin)) { sendJson(response, 403, { error: 'Origin rejected' }); return; }
+      try {
+        const result = await routeApi(request, url, method, service, options);
+        sendJson(response, 200, result);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error';
+        const status = error instanceof HttpError
+          ? error.status
+          : error instanceof JiraWorkflowError || error instanceof JiraApiError
+            ? jiraErrorStatus(error.code)
+            : errorStatus(message);
+        process.stderr.write(`[daydiff] ${method} ${url.pathname}: ${message}\n`);
+        sendJson(response, status, { error: message });
+      }
+      return;
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') { response.writeHead(405); response.end(); return; }
+    const requested = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
+    const candidate = resolve(webRoot, `.${requested}`);
+    if (!candidate.startsWith(`${webRoot}${sep}`) && candidate !== webRoot) { response.writeHead(403); response.end(); return; }
+    let file = candidate;
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      if (extname(requested)) { response.writeHead(404); response.end(); return; }
+      file = indexFile;
+    }
+    const body = readFileSync(file);
+    response.writeHead(200, {
+      'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Content-Length': body.length,
+      'Cache-Control': extname(file) === '.html' ? 'no-store' : 'public, max-age=3600',
+    });
+    response.end(method === 'HEAD' ? undefined : body);
+  };
+
+  const server: Server = createServer((request, response) => { void handler(request, response); });
+  await new Promise<void>((resolvePromise, reject) => {
+    server.once('error', reject);
+    server.listen(options.port ?? 0, '127.0.0.1', () => resolvePromise());
+  });
+  boundPort = (server.address() as AddressInfo).port;
+  const url = `http://127.0.0.1:${boundPort}/?token=${encodeURIComponent(token)}${options.profileId ? `&profile=${encodeURIComponent(options.profileId)}` : ''}${options.demo ? '&demo=1' : ''}`;
+  return {
+    url, port: boundPort, token,
+    close: () => new Promise<void>((resolvePromise, reject) => server.close((error) => error ? reject(error) : resolvePromise())),
+  };
+}
+
+async function routeApi(request: IncomingMessage, url: URL, method: string, service: DaydiffService, options: ServerOptions): Promise<unknown> {
+  const path = url.pathname;
+  const query = url.searchParams;
+
+  if (method === 'GET' && path === '/api/profiles') return { schemaVersion: '1.0.0', profiles: service.repo.listProfiles() };
+  if (method === 'POST' && path === '/api/profiles') {
+    const body = await readJson(request);
+    return service.initProfile({
+      id: text(body.id, 'id'), name: typeof body.name === 'string' ? body.name : undefined,
+      kind: (body.kind as ProfileKind | undefined) ?? 'work', locale: (body.locale as Locale | undefined) ?? 'en',
+      timezone: text(body.timezone, 'timezone'), workingDays: Array.isArray(body.workingDays) ? body.workingDays.map(Number) : undefined,
+      holidays: stringArray(body.holidays), authorizedRoots: stringArray(body.authorizedRoots),
+      exclusions: stringArray(body.exclusions), clientBoundary: typeof body.clientBoundary === 'string' ? body.clientBoundary : null,
+      noDiacritics: Boolean(body.noDiacritics),
+    });
+  }
+  if (method === 'GET' && path === '/api/state') {
+    return service.state(text(query.get('profileId'), 'profileId'), {
+      start: query.get('start') ?? undefined, end: query.get('end') ?? undefined, date: query.get('date') ?? undefined,
+      selectionId: query.get('selectionId') ?? undefined, now: query.get('now') ?? undefined,
+    });
+  }
+  if (method === 'GET' && path === '/api/discover') return { candidates: service.discoverSources(text(query.get('profileId'), 'profileId')) };
+  if (method === 'POST' && path === '/api/preview-import') {
+    const body = await readJson(request);
+    return service.previewImport(text(body.profileId, 'profileId'), text(body.type, 'type') as SourceType, text(body.locator, 'locator'));
+  }
+  if (method === 'POST' && path === '/api/import') {
+    const body = await readJson(request);
+    const type = text(body.type, 'type');
+    const profileId = text(body.profileId, 'profileId');
+    if (type === 'issue-catalog') return service.importIssues(profileId, text(body.locator, 'locator'));
+    if (type === 'policy') return service.importPolicy(profileId, body.document);
+    return service.import(profileId, type as SourceType, text(body.locator, 'locator'), { consent: body.consent === true, hidden: body.hidden === true });
+  }
+  if (method === 'POST' && path === '/api/policy/import') {
+    const body = await readJson(request);
+    return service.importPolicy(text(body.profileId, 'profileId'), body.document);
+  }
+  if (method === 'DELETE' && path.startsWith('/api/policy/')) {
+    const profileId = text(query.get('profileId'), 'profileId');
+    service.removePolicy(profileId, decodeURIComponent(path.slice('/api/policy/'.length)));
+    return { ok: true };
+  }
+  if (method === 'POST' && path === '/api/selection') {
+    const body = await readJson(request);
+    return service.createSelection(text(body.profileId, 'profileId'), {
+      evidenceIds: stringArray(body.evidenceIds), evidenceParts: (body.evidenceParts as Record<string, string[]> | undefined) ?? {},
+      start: typeof body.start === 'string' ? body.start : undefined, end: typeof body.end === 'string' ? body.end : undefined,
+      now: typeof body.now === 'string' ? body.now : undefined,
+    });
+  }
+  if (method === 'POST' && path === '/api/activity') {
+    const body = await readJson(request);
+    return service.addManualActivity(text(body.profileId, 'profileId'), {
+      title: text(body.title, 'title'), status: body.status as never, project: typeof body.project === 'string' ? body.project : null,
+      client: typeof body.client === 'string' ? body.client : null, issue: typeof body.issue === 'string' ? body.issue : null,
+      context: typeof body.context === 'string' ? body.context : null, blocker: typeof body.blocker === 'string' ? body.blocker : null,
+      workDate: typeof body.workDate === 'string' ? body.workDate : undefined,
+      confirmedSeconds: body.confirmedSeconds === null || body.confirmedSeconds === undefined ? null : Number(body.confirmedSeconds),
+      billability: body.billability as never,
+    });
+  }
+  if (method === 'POST' && path === '/api/activity/merge') {
+    const body = await readJson(request);
+    return service.mergeActivities(text(body.profileId, 'profileId'), text(body.targetId, 'targetId'), text(body.sourceId, 'sourceId'));
+  }
+  const activityMatch = /^\/api\/activity\/([^/]+)(?:\/(split|time))?$/.exec(path);
+  if (activityMatch) {
+    const activityId = decodeURIComponent(activityMatch[1] ?? '');
+    const action = activityMatch[2];
+    if (method === 'PATCH' && !action) {
+      const body = await readJson(request);
+      return service.updateActivity(text(body.profileId, 'profileId'), activityId, (body.changes as Record<string, unknown> | undefined) ?? {});
+    }
+    if (method === 'POST' && action === 'split') {
+      const body = await readJson(request);
+      if (Array.isArray(body.partIds)) {
+        return service.splitActivityParts(text(body.profileId, 'profileId'), activityId, stringArray(body.partIds), text(body.title, 'title', false));
+      }
+      return service.splitActivity(text(body.profileId, 'profileId'), activityId, stringArray(body.evidenceIds), text(body.title, 'title', false));
+    }
+    if (method === 'POST' && action === 'time') {
+      const body = await readJson(request);
+      return service.confirmTime(text(body.profileId, 'profileId'), activityId, {
+        entryId: typeof body.entryId === 'string' ? body.entryId : undefined,
+        workDate: typeof body.workDate === 'string' ? body.workDate : undefined,
+        confirmedSeconds: Number(body.confirmedSeconds), startAt: typeof body.startAt === 'string' && body.startAt ? body.startAt : null,
+        billability: body.billability as never, origin: body.origin as never,
+      });
+    }
+  }
+  const evidenceMatch = /^\/api\/evidence\/([^/]+)(?:\/(source))?$/.exec(path);
+  if (evidenceMatch) {
+    const evidenceId = decodeURIComponent(evidenceMatch[1] ?? '');
+    if (method === 'DELETE' && !evidenceMatch[2]) {
+      service.deleteEvidence(text(query.get('profileId'), 'profileId'), evidenceId);
+      return { ok: true };
+    }
+    if (method === 'GET' && evidenceMatch[2] === 'source') {
+      return { source: service.resolveEvidence(text(query.get('profileId'), 'profileId'), evidenceId) };
+    }
+  }
+  if (method === 'GET' && path === '/api/report/latest') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    const audience = text(query.get('audience'), 'audience') as Audience;
+    service.repo.requireProfile(profileId);
+    return { report: service.repo.latestReport(profileId, audience) };
+  }
+  if (method === 'GET' && path === '/api/policy') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    service.repo.requireProfile(profileId);
+    return { policy: service.repo.latestPolicy(profileId) };
+  }
+  if (method === 'POST' && path === '/api/report') {
+    const body = await readJson(request);
+    return service.report(text(body.profileId, 'profileId'), {
+      selectionId: text(body.selectionId, 'selectionId'), audience: text(body.audience, 'audience') as Audience,
+      locale: (body.locale as Locale | undefined) ?? undefined, format: (body.format as OutputFormat | undefined) ?? undefined,
+      excel: body.excel === true,
+    });
+  }
+  if (method === 'POST' && path === '/api/finalize') {
+    const body = await readJson(request);
+    return { profile: service.finalize(text(body.profileId, 'profileId'), text(body.selectionId, 'selectionId')) };
+  }
+  if (method === 'POST' && path === '/api/undo') {
+    const body = await readJson(request);
+    return service.repo.undo(text(body.profileId, 'profileId'));
+  }
+  if (method === 'GET' && path === '/api/allocations') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    return { allocations: service.allocationsDetailed(profileId) };
+  }
+  const allocationMatch = /^\/api\/allocation\/([^/]+)\/split$/.exec(path);
+  if (method === 'POST' && allocationMatch) {
+    const body = await readJson(request);
+    const lines = Array.isArray(body.lines) ? body.lines.map((line) => {
+      const value = line as Record<string, unknown>;
+      return { seconds: Number(value.seconds), phase: typeof value.phase === 'string' ? value.phase : null, workType: typeof value.workType === 'string' ? value.workType : null };
+    }) : [];
+    return { allocations: service.splitAllocation(text(body.profileId, 'profileId'), decodeURIComponent(allocationMatch[1] ?? ''), lines) };
+  }
+  const profileMatch = /^\/api\/profile\/([^/]+)$/.exec(path);
+  if (profileMatch && method === 'PATCH') {
+    const body = await readJson(request);
+    const profileId = decodeURIComponent(profileMatch[1] ?? '');
+    service.repo.requireProfile(profileId);
+    return service.repo.updateProfile(profileId, {
+      locale: body.locale as Locale | undefined, noDiacritics: typeof body.noDiacritics === 'boolean' ? body.noDiacritics : undefined,
+      checkpoint: body.checkpoint === null ? null : typeof body.checkpoint === 'string' ? body.checkpoint : undefined,
+      exclusions: Array.isArray(body.exclusions) ? stringArray(body.exclusions) : undefined,
+    });
+  }
+  if (method === 'POST' && path === '/api/profile/rebuild') {
+    const body = await readJson(request);
+    return service.rebuildIndex(text(body.profileId, 'profileId'));
+  }
+  if (method === 'POST' && path === '/api/profile/purge') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    if (body.confirm !== true) throw new HttpError(400, 'Purge requires explicit confirm=true');
+    service.purge(profileId);
+    return { purged: profileId };
+  }
+  if (method === 'POST' && path === '/api/retention/delete-before') {
+    const body = await readJson(request);
+    return { deleted: service.deleteBefore(text(body.profileId, 'profileId'), text(body.before, 'before')) };
+  }
+  if (path.startsWith('/api/jira/')) {
+    const jira = new JiraService({ repo: service.repo });
+    const profileIdFrom = (body?: Record<string, unknown>): string => text(body?.profileId ?? query.get('profileId'), 'profileId');
+    if (method === 'GET' && path === '/api/jira/status') return jira.connectionStatus(text(query.get('profileId'), 'profileId'));
+    if (method === 'GET' && path === '/api/jira/deliveries') return { schemaVersion: '1.0.0', deliveries: jira.listDeliveries(text(query.get('profileId'), 'profileId'), (query.get('state') as never) ?? undefined) };
+    if (method === 'GET' && path === '/api/jira/events') {
+      return { events: jira.listEvents(text(query.get('profileId'), 'profileId'), text(query.get('deliveryId'), 'deliveryId')) };
+    }
+    if (method === 'POST' && path === '/api/jira/verify') {
+      const body = await readJson(request);
+      return jira.verifyConnection(profileIdFrom(body));
+    }
+    if (method === 'POST' && path === '/api/jira/lookup') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', issue: await jira.lookupIssue(profileIdFrom(body), text(body.issueKey, 'issueKey')) };
+    }
+    if (method === 'POST' && path === '/api/jira/worklogs') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', worklogs: await jira.listRemoteWorklogs(profileIdFrom(body), text(body.issueKey, 'issueKey')) };
+    }
+    if (method === 'POST' && path === '/api/jira/proposals') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', ...jira.createProposals(profileIdFrom(body), text(body.selectionId, 'selectionId'), (body.locale as Locale | undefined) ?? undefined) };
+    }
+    if (method === 'POST' && path === '/api/jira/preflight') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', preflight: await jira.preflightDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId')) };
+    }
+    if (method === 'POST' && path === '/api/jira/approve') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', delivery: await jira.approveDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), 'local-ui-user') };
+    }
+    if (method === 'POST' && path === '/api/jira/submit') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', ...(await jira.submitDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'))) };
+    }
+    if (method === 'POST' && path === '/api/jira/reconcile') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', ...(await jira.reconcileDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), { linkExisting: body.linkExisting === true })) };
+    }
+    if (method === 'POST' && path === '/api/jira/reopen') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', delivery: jira.reopenDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId')) };
+    }
+    if (method === 'POST' && path === '/api/jira/discard') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', delivery: jira.discardDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId')) };
+    }
+    if (method === 'POST' && path === '/api/jira/correction') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', delivery: jira.createCorrection(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), (body.locale as Locale | undefined) ?? undefined) };
+    }
+    throw new HttpError(404, 'Jira API route not found');
+  }
+  if (method === 'GET' && path === '/api/storage') {
+    const profileId = query.get('profileId');
+    if (profileId) service.repo.requireProfile(profileId);
+    return service.storageStats();
+  }
+  if (method === 'POST' && path === '/api/storage/compact') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    service.repo.requireProfile(profileId);
+    return { schemaVersion: '1.0.0', ...service.compactStorage(body.vacuum === true) };
+  }
+  if (method === 'POST' && path === '/api/demo/seed') {
+    const { seedDemo, demoFixturesRoot } = await import('../demo/seed.js');
+    const result = seedDemo(service, options.fixturesRoot ?? demoFixturesRoot(), { dbPath: 'local' });
+    return result;
+  }
+  if (method === 'GET' && path === '/api/meta') {
+    return { demo: Boolean(options.demo), defaultProfileId: options.profileId ?? null, profileIds: service.repo.listProfiles().map((profile) => profile.id) };
+  }
+  throw new HttpError(404, 'API route not found');
+}

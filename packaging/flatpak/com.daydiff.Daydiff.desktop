@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Daydiff
+Comment=Local work review ledger, timesheet and allocation
+Exec=daydiff-flatpak %U
+Terminal=false
+Type=Application
+Icon=com.daydiff.Daydiff
+Categories=Office;Utility;
+StartupWMClass=Daydiff

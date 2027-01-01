@@ -1,0 +1,2 @@
+{"type":"user","sessionId":"personal-1","timestamp":"2027-01-08T20:00:00+02:00","message":{"role":"user","content":"Personal planning note: compare holiday train times. Do not attach this to APP-42 or any work project."}}
+{"type":"assistant","sessionId":"personal-1","timestamp":"2027-01-08T20:05:00+02:00","message":{"role":"assistant","content":[{"type":"text","text":"I can help compare train options, but this is a private personal thread."}]}}

@@ -1,0 +1,5 @@
+{"timestamp":"2027-01-08T10:30:00+02:00","type":"session_meta","payload":{"id":"codex-portal-1","cwd":"/synthetic/northwind-portal"}}
+{"timestamp":"2027-01-08T10:30:00+02:00","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review the customer portal validation draft for APP-42 and identify gaps before the pilot workshop."}]}}
+{"timestamp":"2027-01-08T10:36:00+02:00","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The draft covers required fields and error states. Missing: a decision on whether invoice attachments are mandatory. This is a review comment, not a completed implementation."}]}}
+{"timestamp":"2027-01-08T10:50:00+02:00","type":"response_item","payload":{"type":"message","role":"user","content":"Record that gap in the draft and keep the APP-42 scope unchanged."}}
+{"timestamp":"2027-01-08T10:54:00+02:00","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Recorded the attachment question in the validation draft. No files were changed."}]}}

@@ -1,0 +1,34 @@
+app-id: com.daydiff.Daydiff
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: daydiff-flatpak
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: daydiff
+    buildsystem: simple
+    build-commands:
+      - install -d /app/daydiff
+      - cp -a . /app/daydiff
+      - install -Dm755 daydiff-flatpak.sh /app/bin/daydiff-flatpak
+      - install -Dm644 com.daydiff.Daydiff.desktop /app/share/applications/com.daydiff.Daydiff.desktop
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/com.daydiff.Daydiff.png
+    sources:
+      - type: dir
+        path: app
+      - type: file
+        path: daydiff-flatpak.sh
+      - type: file
+        path: com.daydiff.Daydiff.desktop
+      - type: file
+        path: icon.png
