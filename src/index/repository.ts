@@ -14,7 +14,11 @@ import {
   type PolicyDocument,
   type Profile,
   type ProfileKind,
+  type ProviderId,
+  type ProviderPreference,
   type ReportResult,
+  type ReviewExclusion,
+  type ReviewExclusionKind,
   type Selection,
   type Source,
   type SourceCoverage,
@@ -75,6 +79,14 @@ interface AllocationRow {
   suggestion: Allocation['suggestion']; review_state: 'PENDING_REVIEW'; rationale: string;
   approved_treatment: null; currency: string | null; estimated_cost: string | null; evidence_refs: string;
   created_at: string;
+}
+interface ProviderPreferenceRow {
+  profile_id: string; provider_id: ProviderId; enabled: number; consented: number;
+  locator: string | null; updated_at: string;
+}
+interface ReviewExclusionRow {
+  id: string; profile_id: string; provider_id: ProviderId | null; kind: ReviewExclusionKind;
+  value: string; created_at: string;
 }
 
 function parseJson<T>(value: string): T { return JSON.parse(value) as T; }
@@ -151,6 +163,18 @@ function mapAllocation(row: AllocationRow): Allocation {
     policyVersion: row.policy_version, suggestion: row.suggestion, reviewState: row.review_state,
     rationale: row.rationale, approvedTreatment: null, currency: row.currency,
     estimatedCost: row.estimated_cost, evidenceRefs: parseJson(row.evidence_refs),
+  };
+}
+function mapProviderPreference(row: ProviderPreferenceRow): ProviderPreference {
+  return {
+    profileId: row.profile_id, providerId: row.provider_id, enabled: Boolean(row.enabled),
+    consented: Boolean(row.consented), locator: row.locator, updatedAt: row.updated_at,
+  };
+}
+function mapReviewExclusion(row: ReviewExclusionRow): ReviewExclusion {
+  return {
+    id: row.id, profileId: row.profile_id, providerId: row.provider_id, kind: row.kind,
+    value: row.value, createdAt: row.created_at,
   };
 }
 
@@ -468,6 +492,60 @@ export class Repository {
       changes.importCursor === undefined ? source.importCursor : changes.importCursor, id,
     );
     return this.requireSource(id);
+  }
+  setSourcesEnabledByType(profileId: string, type: SourceType, enabled: boolean): number {
+    const result = this.db.prepare('UPDATE sources SET enabled=? WHERE profile_id=? AND type=?').run(enabled ? 1 : 0, profileId, type);
+    return result.changes;
+  }
+
+  listProviderPreferences(profileId: string): ProviderPreference[] {
+    return (this.db.prepare('SELECT * FROM provider_preferences WHERE profile_id=? ORDER BY provider_id').all(profileId) as ProviderPreferenceRow[]).map(mapProviderPreference);
+  }
+  getProviderPreference(profileId: string, providerId: ProviderId): ProviderPreference | null {
+    const row = this.db.prepare('SELECT * FROM provider_preferences WHERE profile_id=? AND provider_id=?').get(profileId, providerId) as ProviderPreferenceRow | undefined;
+    return row ? mapProviderPreference(row) : null;
+  }
+  saveProviderPreference(input: {
+    profileId: string; providerId: ProviderId; enabled: boolean; consented?: boolean; locator?: string | null;
+  }): ProviderPreference {
+    const existing = this.getProviderPreference(input.profileId, input.providerId);
+    const now = this.clock();
+    this.db.prepare(`INSERT INTO provider_preferences(profile_id,provider_id,enabled,consented,locator,updated_at)
+      VALUES (?,?,?,?,?,?) ON CONFLICT(profile_id,provider_id) DO UPDATE SET
+      enabled=excluded.enabled,consented=excluded.consented,locator=excluded.locator,updated_at=excluded.updated_at`).run(
+      input.profileId, input.providerId, input.enabled ? 1 : 0,
+      (input.consented ?? existing?.consented ?? false) ? 1 : 0,
+      input.locator === undefined ? existing?.locator ?? null : input.locator, now,
+    );
+    return this.getProviderPreference(input.profileId, input.providerId)!;
+  }
+
+  listReviewExclusions(profileId: string): ReviewExclusion[] {
+    return (this.db.prepare('SELECT * FROM review_exclusions WHERE profile_id=? ORDER BY kind,value,id').all(profileId) as ReviewExclusionRow[]).map(mapReviewExclusion);
+  }
+  requireReviewExclusion(id: string): ReviewExclusion {
+    const row = this.db.prepare('SELECT * FROM review_exclusions WHERE id=?').get(id) as ReviewExclusionRow | undefined;
+    if (!row) throw new Error(`Review exclusion not found: ${id}`);
+    return mapReviewExclusion(row);
+  }
+  addReviewExclusion(input: {
+    profileId: string; providerId?: ProviderId | null; kind: ReviewExclusionKind; value: string;
+  }): { exclusion: ReviewExclusion; duplicate: boolean } {
+    const value = input.value.trim();
+    const existing = this.db.prepare('SELECT * FROM review_exclusions WHERE profile_id=? AND kind=? AND lower(value)=lower(?)').get(
+      input.profileId, input.kind, value,
+    ) as ReviewExclusionRow | undefined;
+    if (existing) return { exclusion: mapReviewExclusion(existing), duplicate: true };
+    const id = stableId('excl', input.profileId, input.kind, value.toLowerCase());
+    this.db.prepare('INSERT INTO review_exclusions(id,profile_id,provider_id,kind,value,created_at) VALUES (?,?,?,?,?,?)').run(
+      id, input.profileId, input.providerId ?? null, input.kind, value, this.clock(),
+    );
+    return { exclusion: this.requireReviewExclusion(id), duplicate: false };
+  }
+  removeReviewExclusion(profileId: string, id: string): void {
+    const exclusion = this.requireReviewExclusion(id);
+    if (exclusion.profileId !== profileId) throw new Error('Cross-profile exclusion access rejected');
+    this.db.prepare('DELETE FROM review_exclusions WHERE id=?').run(id);
   }
 
   upsertEvidence(input: Omit<Evidence, 'id' | 'deleted' | 'createdAt' | 'client'> & { client?: string | null }): { evidence: Evidence; duplicate: boolean } {

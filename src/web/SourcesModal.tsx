@@ -3,6 +3,7 @@ import type { JiraConnectionStatus, JiraDelivery, JiraPreflight, PolicyDocument,
 import type { StorageStats } from '../db/storage.js';
 import { useI18n, type TranslationKey } from './i18n.js';
 import { api } from './api.js';
+import { ProvidersSettings } from './settings/ProvidersSettings.js';
 import { formatLocal } from './time.js';
 
 interface Props {
@@ -20,6 +21,9 @@ const IMPORT_TYPES: Array<{ value: string; label: string }> = [
   { value: 'text', label: 'Text / Markdown note' },
   { value: 'claude-code', label: 'Claude Code local history folder' },
   { value: 'codex', label: 'Codex local history folder' },
+  { value: 'opencode', label: 'OpenCode local data directory' },
+  { value: 'github-copilot', label: 'GitHub Copilot CLI session-state folder' },
+  { value: 'pi', label: 'Pi local sessions folder' },
   { value: 'git', label: 'Local Git repository (read-only log)' },
   { value: 'issue-catalog', label: 'Issue catalog CSV' },
 ];
@@ -31,7 +35,7 @@ const TEMPLATE_POLICY: PolicyDocument = {
   rules: [{ project: 'Project name', phase: 'Phase', activityPattern: 'pattern', from: '2027-01-01', to: '2027-12-31', suggestion: 'OPEX_CANDIDATE', rationale: 'Why the dated register supports this review candidate' }],
 };
 
-const TAB_ORDER = ['sources', 'policy', 'jira', 'data'] as const;
+const TAB_ORDER = ['sources', 'providers', 'policy', 'jira', 'data'] as const;
 type TabKey = (typeof TAB_ORDER)[number];
 
 
@@ -297,6 +301,16 @@ export function SourcesModal({ state, onClose, onChanged, onPurged, onError, onT
               </label>
             </form>
           </div>
+        )}
+
+        {tab === 'providers' && (
+          <ProvidersSettings
+            state={state}
+            onChanged={onChanged}
+            onOpenManualImport={() => setTab('sources')}
+            onError={onError}
+            onToast={onToast}
+          />
         )}
 
         {tab === 'policy' && (

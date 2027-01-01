@@ -178,7 +178,7 @@ Builds are **unsigned by design** (`CSC_IDENTITY_AUTO_DISCOVERY=false`, mac `ide
 Workflows:
 
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — typecheck, Vitest, Playwright e2e, build/demo seed, Docker Jira smoke.
-- [`.github/workflows/package.yml`](.github/workflows/package.yml) — native matrix on `workflow_dispatch`, `main` pushes and `v*` tags; uploads artifacts and attaches them plus `SHA256SUMS.txt` to GitHub Releases for tags.
+- [`.github/workflows/package.yml`](.github/workflows/package.yml) — native matrix on `workflow_dispatch`, `main` pushes and `v*` tags; uploads artifacts and publishes tagged GitHub Releases with DMGs, installers, portable bundles, source archive, GitHub source links and `SHA256SUMS.txt`. Tag `v0.2.0` must match `package.json` version.
 
 Local packaging commands: `npm run desktop:smoke`, `npm run package:mac`, `npm run package:win`, `npm run package:linux`, `npm run package:flatpak`, `npm run package:bsd`.
 
@@ -353,7 +353,7 @@ Packaging verification performed locally: macOS arm64 DMG/ZIP built unsigned and
 
 ## Known limitations
 
-- Release B/C backlog still unimplemented: Tempo, hosted/OAuth MCP relay, ICS recurrence, Cursor/OpenCode readers, CRM/calendar OAuth, shared team register, authenticated multi-user approvals, period locks, accounting export mappings, payroll, billing, hosted service.
+- Release B/C backlog still unimplemented: Tempo, hosted/OAuth MCP relay, ICS recurrence, CRM/calendar OAuth, shared team register, authenticated multi-user approvals, period locks, accounting export mappings, payroll, billing, hosted service. Provider registry supports local readers for Claude Code, Codex, OpenCode, GitHub Copilot CLI and Pi; T3 Code, Cursor, Muse, Kiro, Antigravity/Gemini and Grok are detection-only with manual text/CSV import fallback.
 - Jira was tested against the local synthetic mock and failure simulations, not a live Atlassian site. Validate with a dedicated Jira Cloud sandbox token before production use.
 - Agent JSONL readers were verified against sanitized synthetic Claude Code/Codex-shaped fixtures, not live vendor installations.
 - Actual BSD OS execution and Flatpak runtime launch remain to be validated on native environments.

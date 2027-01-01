@@ -1,9 +1,12 @@
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
   type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Client, type Evidence,
   type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind, type Project,
-  type ReportResult, type ReviewState, type Source, type SourceType, type TimeEntry, type TimeSummary,
-  type WorklogDraft, type WorkMode,
+  type ProviderCatalogResponse, type ProviderId, type ProviderImportResult, type ProviderPreview,
+  type ProviderStatus, type ReportResult, type ReviewExclusion, type ReviewExclusionKind, type ReviewState,
+  type Source, type SourceType, type TimeEntry, type TimeSummary, type WorklogDraft, type WorkMode,
 } from '../contracts.js';
 import { openDatabase, type Sqlite } from '../db/database.js';
 import { compactDatabase, databaseStorageStats, optimizeDatabase, type StorageStats } from '../db/storage.js';
@@ -15,6 +18,11 @@ import { listAllocationsDetailed, splitAllocation, syncAllocations, type Allocat
 import { buildWorklogDrafts, finalizeDaily, generateReport, selectionActivities } from '../reports/service.js';
 import { summarizeTime } from '../time/engine.js';
 import { getAdapter } from '../sources/registry.js';
+import { activityExcludedByRules, evidenceExcludedByRules, isExclusionKind } from '../providers/exclusions.js';
+import {
+  getProviderDefinition, isInsideProviderHome, isPathAuthorized, matchesProviderCandidate,
+  providerDefinitions, providerPathContext, providerStatuses, providerIdForSourceType, requireProviderDefinition,
+} from '../providers/registry.js';
 import { addDays, dayWindow, inHalfOpenRange, localDate, previousWorkingDay, suggestedDailyWindow, zonedDateTimeToUtc } from '../util/time.js';
 import { stableId } from '../util/id.js';
 import { redactExcerpt, redactText } from '../util/redact.js';
@@ -27,6 +35,30 @@ export interface StateOptions {
 }
 
 function selectedEvidenceIds(selectionIds: string[]): string[] { return [...new Set(selectionIds)].sort(); }
+
+function computePinnedEvidenceIds(input: {
+  sources: Source[]; exclusions: ReviewExclusion[]; evidence: Evidence[]; activities: Activity[];
+}): string[] {
+  const sourceById = new Map(input.sources.map((source) => [source.id, source]));
+  const hiddenSources = new Set(input.sources.filter((source) => source.hidden || !source.enabled).map((source) => source.id));
+  const activitiesByEvidence = new Map<string, Activity[]>();
+  for (const activity of input.activities) {
+    for (const evidence of activity.evidence) {
+      const list = activitiesByEvidence.get(evidence.id) ?? [];
+      list.push(activity);
+      activitiesByEvidence.set(evidence.id, list);
+    }
+  }
+  return input.evidence.filter((evidence) => {
+    if (hiddenSources.has(evidence.sourceId)) return true;
+    const source = sourceById.get(evidence.sourceId);
+    const providerId = source ? providerIdForSourceType(source.type) : null;
+    const linked = activitiesByEvidence.get(evidence.id) ?? [];
+    if (linked.some((activity) => activity.excluded || activity.private || activityExcludedByRules(activity, input.exclusions))) return true;
+    if (linked.some((activity) => evidenceExcludedByRules(evidence, activity, input.exclusions, providerId))) return true;
+    return evidenceExcludedByRules(evidence, null, input.exclusions, providerId);
+  }).map((evidence) => evidence.id).sort();
+}
 
 export class DaydiffService {
   readonly repo: Repository;
@@ -110,20 +142,22 @@ export class DaydiffService {
 
   discoverSources(profileId: string): Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }> {
     const profile = this.repo.requireProfile(profileId);
-    const home = process.env.HOME ?? '';
-    const candidates: Array<{ type: SourceType; locator: string }> = [
-      { type: 'claude-code', locator: `${home}/.claude/projects` },
-      { type: 'codex', locator: `${home}/.codex/sessions` },
-    ];
-    return candidates.map((candidate) => {
-      const adapter = getAdapter(candidate.type);
-      try {
-        const preview = adapter.preview(candidate.locator, { timezone: profile.timezone });
-        return { ...candidate, available: preview.available, summary: preview.summary, wouldAccess: preview.wouldAccess };
-      } catch {
-        return { ...candidate, available: false, summary: 'Location is unavailable; enabling requires explicit consent and a readable root.', wouldAccess: [candidate.locator] };
+    const context = providerPathContext();
+    const candidates: Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }> = [];
+    for (const definition of providerDefinitions()) {
+      if (definition.reader.status !== 'local-adapter' || !definition.reader.sourceType) continue;
+      const type = definition.reader.sourceType;
+      const adapter = getAdapter(type);
+      for (const candidate of definition.candidates(context)) {
+        try {
+          const preview = adapter.preview(candidate.path, { timezone: profile.timezone });
+          candidates.push({ type, locator: candidate.path, available: preview.available, summary: preview.summary, wouldAccess: preview.wouldAccess });
+        } catch {
+          candidates.push({ type, locator: candidate.path, available: false, summary: `${definition.label} location is unavailable; enabling requires explicit consent and a readable root.`, wouldAccess: [candidate.path] });
+        }
       }
-    });
+    }
+    return candidates;
   }
 
   previewImport(profileId: string, type: SourceType, locator: string): { available: boolean; summary: string; wouldAccess: string[] } {
@@ -136,6 +170,136 @@ export class DaydiffService {
     this.recomputeOverlaps(profileId);
     syncAllocations(this.repo, profileId);
     return result;
+  }
+
+  providerCatalog(profileId?: string): ProviderCatalogResponse {
+    const profile = profileId ? this.repo.requireProfile(profileId) : null;
+    const providers = providerStatuses({
+      context: providerPathContext(),
+      authorizedRoots: profile?.authorizedRoots ?? [],
+      preferences: profile ? this.repo.listProviderPreferences(profile.id) : [],
+      sources: profile ? this.repo.listSources(profile.id) : [],
+      profileId: profile?.id ?? null,
+    });
+    return { schemaVersion: SCHEMA_VERSION, profileId: profile?.id ?? null, providers };
+  }
+
+  private providerStatusFor(profileId: string, providerId: ProviderId): ProviderStatus {
+    const status = this.providerCatalog(profileId).providers.find((provider) => provider.id === providerId);
+    if (!status) throw new Error(`Unknown provider: ${providerId}`);
+    return status;
+  }
+
+  providerPreview(profileId: string, providerId: ProviderId, locator?: string): ProviderPreview {
+    const profile = this.repo.requireProfile(profileId);
+    const definition = requireProviderDefinition(providerId);
+    const status = this.providerStatusFor(profileId, providerId);
+    const chosen = locator?.trim() || status.preference?.locator || status.candidates.find((candidate) => candidate.available)?.path || status.candidates[0]?.path || '';
+    if (definition.reader.status !== 'local-adapter' || !definition.reader.sourceType) {
+      return {
+        providerId: definition.id,
+        detectionOnly: true,
+        available: status.available,
+        summary: definition.reader.summary,
+        wouldAccess: status.candidates.map((candidate) => candidate.path),
+        manualImport: definition.reader.manualImport,
+      };
+    }
+    if (!chosen) {
+      return {
+        providerId: definition.id, detectionOnly: false, available: false,
+        summary: 'No local location is configured for this provider.', wouldAccess: [],
+        manualImport: definition.reader.manualImport,
+      };
+    }
+    const preview = previewSource(profile, definition.reader.sourceType, chosen);
+    return {
+      providerId: definition.id, detectionOnly: false, available: preview.available,
+      summary: preview.summary, wouldAccess: preview.wouldAccess, manualImport: definition.reader.manualImport,
+    };
+  }
+
+  setProviderPreference(profileId: string, providerId: ProviderId, input: { enabled: boolean; locator?: string | null }): ProviderStatus {
+    const profile = this.repo.requireProfile(profileId);
+    const definition = requireProviderDefinition(providerId);
+    let locator = input.locator === undefined ? undefined : input.locator?.trim() || null;
+    if (locator) {
+      try { locator = realpathSync(resolve(locator)); } catch { /* keep the requested locator; availability is checked separately */ }
+    }
+    this.repo.saveProviderPreference({
+      profileId: profile.id, providerId: definition.id, enabled: input.enabled, locator,
+    });
+    if (definition.reader.sourceType) {
+      this.repo.setSourcesEnabledByType(profile.id, definition.reader.sourceType, input.enabled);
+    }
+    return this.providerStatusFor(profileId, definition.id);
+  }
+
+  setProviderPreferences(profileId: string, entries: Array<{ providerId: ProviderId; enabled: boolean; locator?: string | null }>): ProviderCatalogResponse {
+    this.repo.requireProfile(profileId);
+    for (const entry of entries) {
+      this.setProviderPreference(profileId, entry.providerId, { enabled: entry.enabled, locator: entry.locator });
+    }
+    return this.providerCatalog(profileId);
+  }
+
+  importProvider(profileId: string, providerId: ProviderId, options: { consent: boolean; locator?: string; hidden?: boolean }): ProviderImportResult {
+    const profile = this.repo.requireProfile(profileId);
+    const definition = requireProviderDefinition(providerId);
+    if (!options.consent) throw new Error('Explicit consent is required to read this provider source');
+    if (definition.reader.status !== 'local-adapter' || !definition.reader.sourceType) {
+      throw new Error(`${definition.label} is detection-only in Daydiff; ${definition.reader.manualImport}`);
+    }
+    const context = providerPathContext();
+    const status = this.providerStatusFor(profileId, providerId);
+    const requested = options.locator?.trim()
+      || status.candidates.find((candidate) => candidate.available)?.path
+      || status.preference?.locator
+      || status.candidates[0]?.path;
+    if (!requested) throw new Error(`Provider ${definition.label} location is unavailable`);
+    let canonical: string;
+    try { canonical = realpathSync(resolve(requested)); } catch {
+      throw new Error(`Provider ${definition.label} location is unavailable: ${requested}`);
+    }
+    if (!isPathAuthorized(canonical, profile.authorizedRoots)) {
+      const knownCandidate = matchesProviderCandidate(definition, context, canonical);
+      if (!knownCandidate || !isInsideProviderHome(canonical, context)) {
+        throw new Error(`Path is outside the approved canonical roots for profile ${profile.id}`);
+      }
+      this.repo.updateProfile(profile.id, { authorizedRoots: [...profile.authorizedRoots, canonical] });
+    }
+    this.repo.saveProviderPreference({
+      profileId: profile.id, providerId: definition.id, enabled: true, consented: true, locator: canonical,
+    });
+    const result = this.import(profileId, definition.reader.sourceType, canonical, { consent: true, hidden: options.hidden });
+    return { ...result, providerId: definition.id, locator: canonical };
+  }
+
+  reviewExclusions(profileId: string): ReviewExclusion[] {
+    this.repo.requireProfile(profileId);
+    return this.repo.listReviewExclusions(profileId);
+  }
+
+  addReviewExclusion(profileId: string, input: { kind: string; value: string; providerId?: string | null }): ReviewExclusion {
+    this.repo.requireProfile(profileId);
+    if (!isExclusionKind(input.kind)) throw new Error(`Invalid exclusion kind: ${input.kind}`);
+    const value = input.value.trim();
+    if (!value) throw new Error('Exclusion value is required');
+    let providerId: ProviderId | null = null;
+    if (input.providerId) {
+      const definition = getProviderDefinition(input.providerId);
+      if (!definition) throw new Error(`Unknown provider: ${input.providerId}`);
+      providerId = definition.id;
+    }
+    const result = this.repo.addReviewExclusion({ profileId, kind: input.kind as ReviewExclusionKind, value, providerId });
+    this.repo.markReportsStale(profileId);
+    return result.exclusion;
+  }
+
+  removeReviewExclusion(profileId: string, id: string): void {
+    this.repo.requireProfile(profileId);
+    this.repo.removeReviewExclusion(profileId, id);
+    this.repo.markReportsStale(profileId);
   }
 
   importIssues(profileId: string, path: string): { imported: number; warnings: string[] } {
@@ -323,9 +487,11 @@ export class DaydiffService {
         ? { ...dayWindow(options.date, profile.timezone), label: options.date }
         : this.windowFor(profile, options);
     const sources = this.repo.listSources(profileId);
+    const exclusions = this.repo.listReviewExclusions(profileId);
     const allEvidence = this.repo.listEvidence(profileId);
-    const hiddenSources = new Set(sources.filter((source) => source.hidden || !source.enabled).map((source) => source.id));
     const allActivities = this.repo.listActivities(profileId);
+    const excludedEvidenceIds = computePinnedEvidenceIds({ sources, exclusions, evidence: allEvidence, activities: allActivities });
+    const excludedSet = new Set(excludedEvidenceIds);
     const matchingActivities = filter.client || filter.project
       ? allActivities.filter((activity) => this.activityMatchesFilter(activity, filter.client, filter.project))
       : allActivities;
@@ -341,17 +507,20 @@ export class DaydiffService {
       return false;
     });
     if (!selection) {
-      const ids = selectedEvidenceIds(threads.filter((evidence) => !hiddenSources.has(evidence.sourceId)).map((evidence) => evidence.id));
+      const ids = selectedEvidenceIds(threads.filter((evidence) => !excludedSet.has(evidence.id)).map((evidence) => evidence.id));
       selection = this.repo.createSelection({ profileId, evidenceIds: ids, windowStart: window.start, windowEnd: window.end });
     }
     const selectedSet = new Set(selection.evidenceIds);
+    const eligibleSelected = new Set([...selectedSet].filter((id) => !excludedSet.has(id)));
     const windowStartDate = localDate(window.start, profile.timezone);
     const windowEndDate = localDate(new Date(new Date(window.end).getTime() - 1).toISOString(), profile.timezone);
     const activities = matchingActivities.map((activity) => ({
       ...activity,
       timeEntries: activity.timeEntries.filter((entry) => entry.workDate >= windowStartDate && entry.workDate <= windowEndDate),
     }));
-    const included = activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selectedSet.has(evidence.id)));
+    const included = activities.filter((activity) =>
+      !activity.excluded && !activity.private && !activityExcludedByRules(activity, exclusions)
+      && activity.evidence.some((evidence) => eligibleSelected.has(evidence.id)));
     syncAllocations(this.repo, profileId);
     const allocations = listAllocationsDetailed(this.repo, profileId);
     const includedIds = new Set(included.map((activity) => activity.id));
@@ -380,6 +549,7 @@ export class DaydiffService {
       filters: { clientId: filter.client?.id ?? null, projectId: filter.project?.id ?? null },
       selection,
       coverage: sources.map((source) => source.coverage), warnings, missedItems,
+      exclusions, excludedEvidenceIds,
       summary: {
         ...timeSummary, unallocatedSeconds: Math.max(0, confirmedSeconds - allocatedSeconds),
         selectedThreads: selection.evidenceIds.length, includedActivities: included.length,
@@ -391,8 +561,16 @@ export class DaydiffService {
   createSelection(profileId: string, input: { evidenceIds: string[]; evidenceParts?: Record<string, string[]>; start?: string; end?: string; now?: string }): { selectionId: string } {
     const profile = this.repo.requireProfile(profileId);
     const window = this.windowFor(profile, { start: input.start, end: input.end, now: input.now });
+    const excluded = new Set(computePinnedEvidenceIds({
+      sources: this.repo.listSources(profileId),
+      exclusions: this.repo.listReviewExclusions(profileId),
+      evidence: this.repo.listEvidence(profileId),
+      activities: this.repo.listActivities(profileId),
+    }));
+    const evidenceIds = input.evidenceIds.filter((id) => !excluded.has(id));
+    const evidenceParts = Object.fromEntries(Object.entries(input.evidenceParts ?? {}).filter(([id]) => !excluded.has(id)));
     const selection = this.repo.createSelection({
-      profileId, evidenceIds: input.evidenceIds, evidenceParts: input.evidenceParts ?? {},
+      profileId, evidenceIds, evidenceParts,
       windowStart: window.start, windowEnd: window.end,
     });
     return { selectionId: selection.id };
@@ -405,7 +583,10 @@ export class DaydiffService {
     const profile = this.repo.requireProfile(profileId);
     const state = this.state(profileId, { ...options });
     const selected = new Set(state.selection.evidenceIds);
-    const included = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selected.has(evidence.id)));
+    const excluded = new Set(state.excludedEvidenceIds);
+    const included = state.activities.filter((activity) =>
+      !activity.excluded && !activity.private && !activityExcludedByRules(activity, state.exclusions)
+      && activity.evidence.some((evidence) => selected.has(evidence.id) && !excluded.has(evidence.id)));
     const coverage = state.sources.map((source) => ({ sourceId: source.id, type: source.type, coverage: source.coverage, error: source.lastError }));
     return {
       schemaVersion: SCHEMA_VERSION, profileId, window: { start: state.window.start, end: state.window.end },

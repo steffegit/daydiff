@@ -13,7 +13,106 @@ export type SourceType =
   | 'calendar-csv'
   | 'claude-code'
   | 'codex'
+  | 'opencode'
+  | 'github-copilot'
+  | 'pi'
   | 'git';
+export type ProviderId =
+  | 'claude-code'
+  | 'codex'
+  | 't3-code'
+  | 'opencode'
+  | 'cursor'
+  | 'muse'
+  | 'github-copilot'
+  | 'kiro'
+  | 'antigravity'
+  | 'grok'
+  | 'pi';
+export type ProviderIconKey = ProviderId;
+export type ProviderReaderStatus = 'local-adapter' | 'detection-only';
+export type ReviewExclusionKind = 'project' | 'client' | 'thread' | 'evidence';
+
+export interface ProviderPreference {
+  profileId: string;
+  providerId: ProviderId;
+  enabled: boolean;
+  consented: boolean;
+  locator: string | null;
+  updatedAt: string;
+}
+
+export interface ReviewExclusion {
+  id: string;
+  profileId: string;
+  providerId: ProviderId | null;
+  kind: ReviewExclusionKind;
+  value: string;
+  createdAt: string;
+}
+
+export interface ProviderReaderInfo {
+  status: ProviderReaderStatus;
+  sourceType: SourceType | null;
+  parserVersion: string | null;
+  summary: string;
+  whatWouldBeRead: string;
+  manualImport: string;
+}
+
+export interface ProviderCandidate {
+  id: string;
+  label: string;
+  path: string;
+  kind: 'directory' | 'file' | 'location';
+  available: boolean;
+  authorized: boolean;
+}
+
+export interface ProviderSourceSummary {
+  id: string;
+  enabled: boolean;
+  hidden: boolean;
+  parserVersion: string;
+  coverage: SourceCoverage;
+  lastError: string | null;
+}
+
+export interface ProviderStatus {
+  id: ProviderId;
+  label: string;
+  brandIconKey: ProviderIconKey;
+  description: string;
+  cloudChatsAccessible: false;
+  reader: ProviderReaderInfo;
+  candidates: ProviderCandidate[];
+  available: boolean;
+  enabled: boolean;
+  consented: boolean;
+  locator: string | null;
+  preference: ProviderPreference | null;
+  sources: ProviderSourceSummary[];
+}
+
+export interface ProviderPreview {
+  providerId: ProviderId;
+  detectionOnly: boolean;
+  available: boolean;
+  summary: string;
+  wouldAccess: string[];
+  manualImport: string;
+}
+
+export interface ProviderCatalogResponse {
+  schemaVersion: typeof SCHEMA_VERSION;
+  profileId: string | null;
+  providers: ProviderStatus[];
+}
+
+export interface ProviderImportResult extends ImportResult {
+  providerId: ProviderId;
+  locator: string;
+}
 export type ActivityStatus =
   | 'discussed'
   | 'investigated'
@@ -270,6 +369,8 @@ export interface ReviewState {
   coverage: SourceCoverage[];
   warnings: string[];
   missedItems: Evidence[];
+  exclusions: ReviewExclusion[];
+  excludedEvidenceIds: string[];
   summary: TimeSummary & {
     selectedThreads: number;
     includedActivities: number;
