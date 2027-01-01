@@ -1,21 +1,27 @@
+import { ArrowRight, FileText, ListChecks, Loader2, Moon, Settings, ShieldCheck, Sun, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Evidence, Locale, Profile, ReviewState } from '../contracts.js';
 import { ActivityPanel } from './ActivityPanel.js';
 import { api, hasToken } from './api.js';
-import {
-  ChevronLeftIcon, ChevronRightIcon, LogoMark, MoonIcon, OutputIcon, ReviewIcon, SettingsIcon, SunIcon, UndoIcon,
-} from './Icons.js';
-import { I18nProvider, LOCALES, useI18n } from './i18n.js';
+import { DayBar } from './components/DayBar.js';
+import { FlowSteps, type FlowStep } from './components/FlowSteps.js';
+import { Button } from './components/ui/button.js';
+import { LanguageSelect } from './components/ui/language-select.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
+import { Tooltip, TooltipProvider } from './components/ui/tooltip.js';
+import { cn } from './components/ui/utils.js';
+import { I18nProvider, useI18n } from './i18n.js';
+import { LogoMark } from './Icons.js';
 import { Onboarding } from './Onboarding.js';
 import { OutputPanel } from './OutputPanel.js';
-import { SourcesModal } from './SourcesModal.js';
+import { SettingsDialog } from './settings/SettingsDialog.js';
+import type { Theme } from './theme.js';
 import { ThreadPanel } from './ThreadPanel.js';
-import { addCalendarDays, formatDateLabel, formatDuration, formatLocal } from './time.js';
+import { addCalendarDays, formatDuration } from './time.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCALE_KEY = 'daydiff.locale';
 type View = 'review' | 'output';
-type Theme = 'dark' | 'light';
 
 function storedLocale(): Locale {
   try { return window.localStorage.getItem(LOCALE_KEY) === 'ro' ? 'ro' : 'en'; } catch { return 'en'; }
@@ -28,9 +34,11 @@ export function App() {
     try { window.localStorage.setItem(LOCALE_KEY, next); } catch { /* storage may be unavailable */ }
   }, []);
   return (
-    <I18nProvider locale={locale} setLocale={setLocale}>
-      <AppWorkspace />
-    </I18nProvider>
+    <TooltipProvider delayDuration={350}>
+      <I18nProvider locale={locale} setLocale={setLocale}>
+        <AppWorkspace />
+      </I18nProvider>
+    </TooltipProvider>
   );
 }
 
@@ -46,8 +54,10 @@ function AppWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  const [modalOpen, setModalOpen] = useState(false);
   const [view, setView] = useState<View>('review');
+  const [activeStep, setActiveStep] = useState<FlowStep>('day');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined);
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'));
 
   useEffect(() => {
@@ -60,6 +70,20 @@ function AppWorkspace() {
     const timer = window.setTimeout(() => setToast(''), 4200);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    if (view !== 'review') return undefined;
+    const onScroll = (): void => {
+      const review = document.getElementById('step-review');
+      const evidence = document.getElementById('step-evidence');
+      if (review && review.getBoundingClientRect().top <= 180) setActiveStep('review');
+      else if (evidence && evidence.getBoundingClientRect().top <= 220) setActiveStep('evidence');
+      else setActiveStep('day');
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [view, state]);
 
   const applyState = useCallback((next: ReviewState): void => {
     setState(next);
@@ -96,7 +120,7 @@ function AppWorkspace() {
       applyState(next);
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.profileLoad')); }
     finally { setLoading(false); }
-  }, [applyState]);
+  }, [applyState, t]);
 
   const loadProfiles = useCallback(async (preferred?: string, targetDate?: string): Promise<void> => {
     setLoading(true);
@@ -110,7 +134,7 @@ function AppWorkspace() {
       if (selected) await openProfile(selected.id, targetDate);
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.profilesLoad')); }
     finally { setLoading(false); }
-  }, [openProfile]);
+  }, [openProfile, t]);
 
   useEffect(() => {
     if (!hasToken()) { setLoading(false); return; }
@@ -205,14 +229,38 @@ function AppWorkspace() {
     finally { setBusy(false); }
   };
 
+  const openSettings = (section?: string): void => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  };
+
+  const goToStep = (step: FlowStep): void => {
+    if (step === 'output') {
+      setView('output');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (view !== 'review') setView('review');
+    window.requestAnimationFrame(() => {
+      const id = step === 'day' ? 'step-day' : step === 'evidence' ? 'step-evidence' : 'step-review';
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   if (!hasToken()) {
     return (
-      <main className="locked-screen">
-        <div className="locked-card">
-          <div className="brand-block"><LogoMark className="brand-mark" /><p className="wordmark">Daydiff</p></div>
-          <p className="step-label">{t('locked.eyebrow')}</p>
-          <h1>{t('locked.title')}</h1>
-          <p>{t('locked.body', { demo: 'npm run demo', review: 'daydiff review --profile work' })}</p>
+      <main className="locked-screen flex min-h-dvh flex-col items-center justify-center gap-5 bg-background p-6">
+        <div className="locked-card w-full max-w-[480px] rounded-2xl border border-border bg-card p-7 shadow-pop sm:p-8">
+          <div className="brand-block mb-6 flex items-center gap-3">
+            <LogoMark className="brand-mark size-9 text-brand" />
+            <div>
+              <p className="wordmark text-[18px] font-semibold tracking-tight">Daydiff</p>
+              <span className="block text-[12.5px] text-muted-foreground">{t('brand.caption')}</span>
+            </div>
+          </div>
+          <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-brand">{t('locked.eyebrow')}</p>
+          <h1 className="text-[26px] font-semibold leading-tight tracking-tight">{t('locked.title')}</h1>
+          <p className="mt-3 text-[14.5px] leading-relaxed text-muted-foreground">{t('locked.body', { demo: 'npm run demo', review: 'daydiff review --profile work' })}</p>
         </div>
       </main>
     );
@@ -220,9 +268,12 @@ function AppWorkspace() {
 
   if (loading && !state && profiles.length === 0) {
     return (
-      <main className="loading-screen">
-        <div className="brand-block"><LogoMark className="brand-mark" /><p className="wordmark">Daydiff</p></div>
-        <p>{t('loading.reading')}</p>
+      <main className="loading-screen flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-muted-foreground">
+        <div className="brand-block flex items-center gap-3">
+          <LogoMark className="brand-mark size-9 text-brand" />
+          <p className="wordmark text-[18px] font-semibold tracking-tight text-foreground">Daydiff</p>
+        </div>
+        <p className="flex items-center gap-2 text-[14px]"><Loader2 className="size-4 animate-spin" />{t('loading.reading')}</p>
       </main>
     );
   }
@@ -230,156 +281,250 @@ function AppWorkspace() {
   if (profiles.length === 0) {
     return (
       <>
-        {error && <div className="error-banner error-banner-global" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')}>{t('common.dismiss')}</button></div>}
-        <Onboarding onReady={async (id, targetDate) => { await loadProfiles(id, targetDate); }} onError={setError} />
+        {error && (
+          <div className="error-banner error-banner-global fixed inset-x-4 top-4 z-[500] mx-auto flex max-w-xl items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-card px-4 py-3 text-[14px] text-destructive shadow-pop" role="alert">
+            <span>{error}</span>
+            <Button variant="ghost" size="iconSm" aria-label={t('common.dismiss')} onClick={() => setError('')}><X /></Button>
+          </div>
+        )}
+        <Onboarding theme={theme} setTheme={setTheme} onReady={async (id, targetDate) => { await loadProfiles(id, targetDate); }} onError={setError} />
       </>
     );
   }
 
   if (!state) {
     return (
-      <main className="loading-screen">
-        {error && <div className="error-banner" role="alert">{error}</div>}
-        <div className="brand-block"><LogoMark className="brand-mark" /><p className="wordmark">Daydiff</p></div>
-        <p>{t('loading.preparing')}</p>
+      <main className="loading-screen flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-muted-foreground">
+        {error && <div className="error-banner rounded-xl border border-destructive/40 bg-card px-4 py-3 text-[14px] text-destructive" role="alert">{error}</div>}
+        <div className="brand-block flex items-center gap-3">
+          <LogoMark className="brand-mark size-9 text-brand" />
+          <p className="wordmark text-[18px] font-semibold tracking-tight text-foreground">Daydiff</p>
+        </div>
+        <p className="flex items-center gap-2 text-[14px]"><Loader2 className="size-4 animate-spin" />{t('loading.preparing')}</p>
       </main>
     );
   }
 
-  const readable = state.sources.filter((source) => !source.lastError && source.enabled).length;
-  const pinned = state.sources.filter((source) => source.hidden).length;
   const unreadable = state.sources.filter((source) => Boolean(source.lastError)).length;
-  const covered = state.sources.filter((source) => source.coverage.first).map((source) => source.coverage);
-  const firstCoverage = covered.map((coverage) => coverage.first ?? '').filter(Boolean).sort()[0];
-  const lastCoverage = covered.map((coverage) => coverage.last ?? '').filter(Boolean).sort().at(-1);
+  const includedCount = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selectedIds.has(evidence.id))).length;
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-block">
-          <LogoMark className="brand-mark" />
+    <div className="app-shell min-h-dvh bg-background text-foreground">
+      <aside className="sidebar fixed inset-y-0 left-0 z-40 hidden w-[252px] flex-col border-r border-border bg-sidebar lg:flex">
+        <div className="brand-block flex items-center gap-3 px-5 pb-5 pt-6">
+          <LogoMark className="brand-mark size-8 text-brand" />
           <div>
-            <p className="wordmark">Daydiff</p>
-            <span className="brand-caption">{t('brand.caption')}</span>
+            <p className="wordmark text-[17px] font-semibold leading-none tracking-tight">Daydiff</p>
+            <span className="brand-caption mt-1 block text-[12px] text-muted-foreground">{t('brand.caption')}</span>
           </div>
         </div>
 
-        <label className="profile-switch sidebar-profile">
-          <span>{t('nav.profile')}</span>
-          <select aria-label={t('nav.profile')} value={profileId} onChange={(event) => { void openProfile(event.target.value); }}>
-            {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} ({kindLabel(profile.kind)})</option>)}
-          </select>
-        </label>
+        <div className="px-4">
+          <label className="sidebar-profile block" htmlFor="sidebar-profile">
+            <span className="mb-1.5 block px-1 text-[12px] font-medium text-muted-foreground">{t('nav.profile')}</span>
+            <Select value={profileId} onValueChange={(id) => { void openProfile(id); }}>
+              <SelectTrigger id="sidebar-profile" aria-label={t('nav.profile')} className="h-10 bg-card text-[14px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {profiles.map((profile) => <SelectItem key={profile.id} value={profile.id}>{profile.name} ({kindLabel(profile.kind)})</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </label>
+        </div>
 
-        <nav className="side-nav" aria-label={t('nav.primary')}>
-          <p className="nav-label">{t('nav.workspace')}</p>
-          <button type="button" className={`nav-item ${view === 'review' ? 'is-active' : ''}`} aria-current={view === 'review' ? 'page' : undefined} onClick={() => setView('review')}>
-            <ReviewIcon />
-            <span>{t('nav.review')}</span>
-            <span className="nav-count">{selectedIds.size}</span>
-          </button>
-          <button type="button" className={`nav-item ${view === 'output' ? 'is-active' : ''}`} aria-current={view === 'output' ? 'page' : undefined} onClick={() => setView('output')}>
-            <OutputIcon />
-            <span>{t('nav.output')}</span>
-            <span className="nav-count">{locale.toUpperCase()}</span>
-          </button>
+        <nav className="side-nav mt-6 flex-1 px-3" aria-label={t('nav.primary')}>
+          <p className="px-3 pb-2 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{t('nav.workspace')}</p>
+          <div className="space-y-1">
+            <button
+              type="button"
+              className={cn(
+                'nav-item flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[14.5px] font-medium transition-colors',
+                view === 'review' ? 'is-active bg-brand-soft text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
+              aria-current={view === 'review' ? 'page' : undefined}
+              onClick={() => setView('review')}
+            >
+              <ListChecks className={cn('size-[18px] shrink-0', view === 'review' && 'text-brand')} />
+              <span className="flex-1">{t('nav.review')}</span>
+              <span className="nav-count rounded-full bg-muted px-2 py-0.5 text-[12px] tabular-nums text-muted-foreground">{selectedIds.size}</span>
+            </button>
+            <button
+              type="button"
+              className={cn(
+                'nav-item flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[14.5px] font-medium transition-colors',
+                view === 'output' ? 'is-active bg-brand-soft text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+              )}
+              aria-current={view === 'output' ? 'page' : undefined}
+              onClick={() => setView('output')}
+            >
+              <FileText className={cn('size-[18px] shrink-0', view === 'output' && 'text-brand')} />
+              <span className="flex-1">{t('nav.output')}</span>
+              <span className="nav-count rounded-full bg-muted px-2 py-0.5 text-[12px] tabular-nums text-muted-foreground">{locale.toUpperCase()}</span>
+            </button>
+          </div>
 
-          <p className="nav-label nav-label-spaced">{t('nav.manage')}</p>
-          <button type="button" className="nav-item" onClick={() => setModalOpen(true)}>
-            <SettingsIcon />
-            <span>{t('nav.sourcesPolicy')}</span>
-            <span className={`nav-status-dot ${unreadable > 0 ? 'is-warn' : 'is-ok'}`} aria-hidden="true" />
+          <p className="mt-6 px-3 pb-2 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{t('nav.manage')}</p>
+          <button
+            type="button"
+            className="nav-item flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            onClick={() => openSettings()}
+          >
+            <Settings className="size-[18px] shrink-0" />
+            <span className="flex-1">{t('nav.settings')}</span>
+            <span className={cn('nav-status-dot size-2 rounded-full', unreadable > 0 ? 'bg-warning' : 'bg-success')} aria-hidden="true" />
           </button>
         </nav>
 
-        <div className="sidebar-footer">
-          <div className="local-note">
-            <span className="local-dot" aria-hidden="true" />
+        <div className="sidebar-footer border-t border-border p-4">
+          <div className="local-note flex items-start gap-2.5 rounded-lg bg-muted/50 p-3">
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" />
             <div>
-              <strong>{t('nav.localWorkspace')}</strong>
-              <span>{t('nav.localNote')}</span>
+              <strong className="block text-[13px] font-medium text-secondary-foreground">{t('nav.localWorkspace')}</strong>
+              <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">{t('nav.localNote')}</span>
             </div>
           </div>
-          <button type="button" className="theme-toggle" onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} aria-label={t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}>
-            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-            <span>{theme === 'dark' ? t('nav.lightMode') : t('nav.darkMode')}</span>
-          </button>
         </div>
       </aside>
 
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="topbar-heading">
-            <span className="topbar-eyebrow">{view === 'review' ? t('top.dailyWorkspace') : t('top.delivery')}</span>
-            <h1>{view === 'review' ? t('top.review') : t('top.output')}</h1>
-          </div>
-
-          <div className="date-bar" role="group" aria-label={t('top.workDate')}>
-            <button type="button" className="icon-button" aria-label={t('top.previousDay')} disabled={busy} onClick={() => { void changeDate(addCalendarDays(date, -1)); }}><ChevronLeftIcon /></button>
-            <label className="date-field">
-              <span className="visually-hidden">{t('top.workDate')}</span>
-              <input type="date" value={date} onChange={(event) => { void changeDate(event.target.value); }} />
-            </label>
-            <button type="button" className="icon-button" aria-label={t('top.nextDay')} disabled={busy} onClick={() => { void changeDate(addCalendarDays(date, 1)); }}><ChevronRightIcon /></button>
-            <div className="date-caption">
-              <strong>{formatDateLabel(date, locale)}</strong>
-              <span>{state.profile.timezone} · {t('top.confirmed', { duration: formatDuration(state.summary.confirmedSeconds, locale) })}</span>
+      <div className="main-shell flex min-h-dvh flex-col lg:pl-[252px]">
+        <header className="topbar sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur-md">
+          <div className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10 lg:py-4">
+            <div className="flex items-center gap-2.5 lg:hidden">
+              <LogoMark className="size-7 text-brand" />
+              <span className="text-[16px] font-semibold tracking-tight">Daydiff</span>
+            </div>
+            <div className="topbar-heading hidden min-w-0 lg:block">
+              <p className="topbar-eyebrow text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                {view === 'review' ? t('top.dailyWorkspace') : t('top.delivery')}
+              </p>
+              <h1 className="mt-0.5 text-[24px] font-semibold tracking-tight">
+                {view === 'review' ? t('top.reviewHeading') : t('top.output')}
+              </h1>
+            </div>
+            <div className="topbar-controls ml-auto flex items-center gap-2">
+              <LanguageSelect onLocaleChange={changeLocale} triggerClassName="h-10 min-w-[124px] bg-card" />
+              <Tooltip content={t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="theme-toggle bg-card"
+                  aria-label={t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}
+                  onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}
+                >
+                  {theme === 'dark' ? <Sun /> : <Moon />}
+                </Button>
+              </Tooltip>
+              <Tooltip content={t('top.undoHint')}>
+                <Button variant="outline" className="bg-card" disabled={busy} onClick={() => { void undo(); }}>
+                  <Undo2 />
+                  <span className="hidden sm:inline">{t('top.undo')}</span>
+                </Button>
+              </Tooltip>
             </div>
           </div>
-
-          <div className="topbar-controls">
-            <label className="language-select">
-              <span className="visually-hidden">{t('top.language')}</span>
-              <select aria-label={t('top.language')} value={locale} onChange={(event) => changeLocale(event.target.value as Locale)}>
-                {LOCALES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-              </select>
-            </label>
-            <button type="button" className="secondary-button compact" disabled={busy} onClick={() => { void undo(); }}>
-              <UndoIcon />
-              <span>{t('top.undo')}</span>
-            </button>
+          <div className="mx-auto flex w-full max-w-[1120px] items-baseline justify-between gap-3 px-4 pb-3 sm:px-6 lg:hidden">
+            <div>
+              <h1 className="text-[20px] font-semibold tracking-tight">{view === 'review' ? t('top.reviewHeading') : t('top.output')}</h1>
+              <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{view === 'review' ? t('top.reviewSubtitle') : t('top.outputSubtitle')}</p>
+            </div>
           </div>
         </header>
 
-        <div className="source-status" role="status" aria-label={t('source.status')}>
-          <span className="status-summary">
-            <span className={`local-dot ${unreadable > 0 ? 'is-warn' : ''}`} aria-hidden="true" />
-            {t('source.ready', { readable, total: state.sources.length })}
-          </span>
-          {pinned > 0 && <span className="status-note">{t(pinned === 1 ? 'source.pinnedOne' : 'source.pinnedMany', { count: pinned })}</span>}
-          {unreadable > 0 && <span className="status-note is-error">{t('source.unreadable', { count: unreadable })}</span>}
-          <span className="coverage-text">{t('source.coverage', { range: firstCoverage && lastCoverage ? `${formatLocal(firstCoverage, state.profile.timezone, locale)} → ${formatLocal(lastCoverage, state.profile.timezone, locale)}` : t('source.pending') })}</span>
-          <span className="coverage-text status-profile">{kindLabel(state.profile.kind)} · {state.profile.clientBoundary ? t('source.client', { name: state.profile.clientBoundary }) : t('source.noClientBoundary')}</span>
-        </div>
-
         {error && (
-          <div className="error-banner" role="alert">
-            <span>{error}</span>
-            <button type="button" onClick={() => setError('')}>{t('common.dismiss')}</button>
+          <div className="mx-auto mt-4 flex w-full max-w-[1120px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-10">
+            <div className="error-banner flex w-full items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-[14px] text-destructive" role="alert">
+              <span>{error}</span>
+              <Button variant="ghost" size="iconSm" aria-label={t('common.dismiss')} onClick={() => setError('')}><X /></Button>
+            </div>
           </div>
         )}
-        {toast && <div className="toast" role="status" aria-live="polite">{toast}</div>}
 
-        <main className={`workspace ${busy ? 'is-busy' : ''}`} aria-busy={busy}>
-          <div className="view-pane review-view" hidden={view !== 'review'}>
-            <div className="review-grid">
+        <main className={cn('workspace mx-auto w-full max-w-[1120px] flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-16 lg:pt-8', busy && 'is-busy')} aria-busy={busy}>
+          <div className="space-y-5">
+            <FlowSteps active={view === 'output' ? 'output' : activeStep} selectedCount={selectedIds.size} includedCount={includedCount} onStep={goToStep} />
+            <DayBar state={state} date={date} busy={busy} onChangeDate={changeDate} onOpenSources={() => openSettings('sources')} />
+          </div>
+
+          <div className="mt-6">
+            <div className="view-pane review-view space-y-6" hidden={view !== 'review'}>
               <ThreadPanel state={state} selectedIds={selectedIds} selectedParts={selectedParts} busy={busy}
                 onToggle={toggleThread} onTogglePart={togglePart} onDelete={(id) => { void deleteEvidence(id); }} />
               <ActivityPanel state={state} selectedIds={selectedIds} date={date} busy={busy}
                 onChanged={reloadCurrent} onError={setError} onToast={setToast} />
+              <div className="next-step-card flex flex-wrap items-center justify-between gap-4 rounded-xl border border-brand-border bg-brand-soft/50 p-5 sm:p-6">
+                <div className="min-w-0">
+                  <h3 className="text-[17px] font-semibold tracking-tight">{t('steps.nextOutput')}</h3>
+                  <p className="mt-1 max-w-xl text-[14px] leading-relaxed text-muted-foreground">{t('steps.nextOutputHint')}</p>
+                </div>
+                <Button variant="primary" size="lg" onClick={() => goToStep('output')}>
+                  {t('steps.nextOutput')}
+                  <ArrowRight />
+                </Button>
+              </div>
             </div>
-          </div>
-          <div className="view-pane output-view" hidden={view !== 'output'}>
-            <OutputPanel state={state} locale={locale} selectionId={state.selection.id} busy={busy}
-              onChanged={reloadCurrent} onError={setError} onToast={setToast} />
+            <div className="view-pane output-view" hidden={view !== 'output'}>
+              <OutputPanel state={state} locale={locale} selectionId={state.selection.id} busy={busy}
+                onChanged={reloadCurrent} onError={setError} onToast={setToast} />
+            </div>
           </div>
         </main>
       </div>
 
-      {modalOpen && (
-        <SourcesModal state={state} onClose={() => setModalOpen(false)} onChanged={reloadCurrent}
-          onPurged={async () => { await loadProfiles(); }} onError={setError} onToast={setToast} />
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden" aria-label={t('nav.primary')}>
+        <div className="grid grid-cols-3">
+          <button
+            type="button"
+            className={cn('flex flex-col items-center gap-1 px-2 py-2.5 text-[12px] font-medium transition-colors', view === 'review' ? 'text-brand' : 'text-muted-foreground')}
+            aria-current={view === 'review' ? 'page' : undefined}
+            onClick={() => setView('review')}
+          >
+            <ListChecks className="size-5" />
+            {t('nav.review')}
+          </button>
+          <button
+            type="button"
+            className={cn('flex flex-col items-center gap-1 px-2 py-2.5 text-[12px] font-medium transition-colors', view === 'output' ? 'text-brand' : 'text-muted-foreground')}
+            aria-current={view === 'output' ? 'page' : undefined}
+            onClick={() => setView('output')}
+          >
+            <FileText className="size-5" />
+            {t('nav.output')}
+          </button>
+          <button
+            type="button"
+            className="flex flex-col items-center gap-1 px-2 py-2.5 text-[12px] font-medium text-muted-foreground transition-colors"
+            onClick={() => openSettings()}
+          >
+            <Settings className="size-5" />
+            {t('nav.settings')}
+          </button>
+        </div>
+      </nav>
+
+      {toast && (
+        <div className="toast fixed bottom-20 left-1/2 z-[500] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-[14px] font-medium text-foreground shadow-pop lg:bottom-6 lg:left-auto lg:right-6 lg:translate-x-0" role="status" aria-live="polite">
+          {toast}
+        </div>
       )}
+
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        initialSection={settingsSection}
+        state={state}
+        profiles={profiles}
+        profileId={profileId}
+        onProfileChange={(id) => { void openProfile(id); }}
+        locale={locale}
+        setLocale={changeLocale}
+        theme={theme}
+        setTheme={setTheme}
+        onChanged={reloadCurrent}
+        onPurged={async () => { await loadProfiles(); }}
+        onError={setError}
+        onToast={setToast}
+      />
     </div>
   );
 }
