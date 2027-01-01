@@ -42,7 +42,7 @@ describe('cross-platform packaging configuration', () => {
     expect(ci).toContain('npm run test:docker');
     const workflow = read('.github/workflows/package.yml');
     expect(workflow).toContain('CSC_IDENTITY_AUTO_DISCOVERY: \'false\'');
-    expect(workflow).toContain('macos-14');
+    expect(workflow).toContain('macos-15');
     expect(workflow).toContain('arch: arm64');
     expect(workflow).toContain('macos-15-intel');
     expect(workflow).toContain('arch: x64');

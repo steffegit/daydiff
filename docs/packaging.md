@@ -6,7 +6,7 @@ Daydiff packages an unsigned Electron desktop shell around the same local server
 
 | Platform | Runner | Artifacts | Notes |
 |---|---|---|---|
-| macOS arm64 | `macos-14` | `daydiff-<version>-mac-arm64.dmg`, `.zip` | Unsigned/not notarized; ad-hoc linker signature only. Apple Silicon native. |
+| macOS arm64 | `macos-15` | `daydiff-<version>-mac-arm64.dmg`, `.zip` | Unsigned/not notarized; ad-hoc linker signature only. Apple Silicon native. |
 | macOS x64 | `macos-15-intel` | `daydiff-<version>-mac-x64.dmg`, `.zip` | Unsigned Intel build. |
 | Windows x64 | `windows-latest` | `daydiff-<version>-win-x64-setup.exe` (NSIS), `daydiff-<version>-win-x64.zip` | Unsigned installer/portable ZIP. |
 | Linux x64 | `ubuntu-24.04` | AppImage (`x86_64`), `.deb` (`amd64`), `.rpm` (`x86_64`), `.tar.gz` (`x64`), `.flatpak` | Electron desktop packages. |
