@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import type { Audience, Locale, OutputFormat, ProfileKind, SourceType } from '../contracts.js';
+import type { Audience, Locale, OutputFormat, ProfileKind, ProviderId, SourceType } from '../contracts.js';
 import { DaydiffService } from '../app/service.js';
 import { JiraApiError } from '../integrations/jira-client.js';
 import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
@@ -182,6 +182,64 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
     });
   }
   if (method === 'GET' && path === '/api/discover') return { candidates: service.discoverSources(text(query.get('profileId'), 'profileId')) };
+  if (method === 'GET' && path === '/api/providers') {
+    const profileId = query.get('profileId') ?? undefined;
+    return service.providerCatalog(profileId);
+  }
+  if (method === 'POST' && path === '/api/providers/preview') {
+    const body = await readJson(request);
+    return service.providerPreview(
+      text(body.profileId, 'profileId'),
+      text(body.providerId, 'providerId') as ProviderId,
+      typeof body.locator === 'string' ? body.locator : undefined,
+    );
+  }
+  if (method === 'POST' && path === '/api/providers/preferences') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    if (Array.isArray(body.providers)) {
+      const entries = body.providers.map((entry) => {
+        const value = entry as Record<string, unknown>;
+        return {
+          providerId: text(value.providerId, 'providerId') as ProviderId,
+          enabled: value.enabled === true,
+          locator: typeof value.locator === 'string' ? value.locator : undefined,
+        };
+      });
+      return service.setProviderPreferences(profileId, entries);
+    }
+    const status = service.setProviderPreference(profileId, text(body.providerId, 'providerId') as ProviderId, {
+      enabled: body.enabled === true,
+      locator: typeof body.locator === 'string' ? body.locator : body.locator === null ? null : undefined,
+    });
+    return { ...service.providerCatalog(profileId), provider: status };
+  }
+  if (method === 'POST' && path === '/api/providers/import') {
+    const body = await readJson(request);
+    return service.importProvider(text(body.profileId, 'profileId'), text(body.providerId, 'providerId') as ProviderId, {
+      consent: body.consent === true,
+      locator: typeof body.locator === 'string' ? body.locator : undefined,
+      hidden: body.hidden === true,
+    });
+  }
+  if (method === 'GET' && path === '/api/exclusions') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    return { schemaVersion: '1.0.0', profileId, exclusions: service.reviewExclusions(profileId) };
+  }
+  if (method === 'POST' && path === '/api/exclusions') {
+    const body = await readJson(request);
+    const exclusion = service.addReviewExclusion(text(body.profileId, 'profileId'), {
+      kind: text(body.kind, 'kind'),
+      value: text(body.value, 'value'),
+      providerId: typeof body.providerId === 'string' ? body.providerId : null,
+    });
+    return { schemaVersion: '1.0.0', exclusion };
+  }
+  const exclusionMatch = /^\/api\/exclusions\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && exclusionMatch) {
+    service.removeReviewExclusion(text(query.get('profileId'), 'profileId'), decodeURIComponent(exclusionMatch[1] ?? ''));
+    return { ok: true };
+  }
   if (method === 'POST' && path === '/api/preview-import') {
     const body = await readJson(request);
     return service.previewImport(text(body.profileId, 'profileId'), text(body.type, 'type') as SourceType, text(body.locator, 'locator'));
