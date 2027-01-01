@@ -178,7 +178,7 @@ Builds are **unsigned by design** (`CSC_IDENTITY_AUTO_DISCOVERY=false`, mac `ide
 Workflows:
 
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — typecheck, Vitest, Playwright e2e, build/demo seed, Docker Jira smoke.
-- [`.github/workflows/package.yml`](.github/workflows/package.yml) — native matrix on `workflow_dispatch`, `main` pushes and `v*` tags; uploads artifacts and attaches them plus `SHA256SUMS.txt` to GitHub Releases for tags.
+- [`.github/workflows/package.yml`](.github/workflows/package.yml) — native matrix on `workflow_dispatch`, `main` pushes and `v*` tags; uploads artifacts and publishes tagged GitHub Releases with DMGs, installers, portable bundles, source archive, GitHub source links and `SHA256SUMS.txt`. Tag `v0.2.0` must match `package.json` version.
 
 Local packaging commands: `npm run desktop:smoke`, `npm run package:mac`, `npm run package:win`, `npm run package:linux`, `npm run package:flatpak`, `npm run package:bsd`.
 

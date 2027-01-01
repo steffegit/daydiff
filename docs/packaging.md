@@ -20,6 +20,27 @@ CI workflows:
 
 Artifacts are unsigned by design (`CSC_IDENTITY_AUTO_DISCOVERY=false`, mac `identity: null`). You can sign/notarize the DMG or installer yourself; no Apple Developer ID, Windows certificate, or secrets are required to build.
 
+
+## Tagged releases
+
+Releases are driven by version tags. The package version must match the tag (`package.json` version `0.2.0` → tag `v0.2.0`):
+
+```bash
+git tag -a v0.2.0 -m "Daydiff v0.2.0"
+git push origin v0.2.0
+```
+
+The tag triggers the packaging matrix. Once all six platform jobs pass, the `release` job validates the tag against `package.json`, creates `daydiff-v0.2.0-source.tar.gz` with `git archive`, generates `SHA256SUMS.txt`, and publishes a GitHub Release containing:
+
+- macOS arm64 + x64 unsigned DMG and ZIP
+- Windows x64 NSIS installer and portable ZIP
+- Linux x64 + arm64 AppImage, deb, rpm, tar.gz and Flatpak
+- BSD/POSIX portable tarball
+- source archive plus GitHub's automatic Source code (zip/tar.gz) links
+- `SHA256SUMS.txt`
+
+If tag push events are not delivered, dispatch the workflow against the tag ref: `gh workflow run package.yml --ref v0.2.0`. Release notes are generated automatically, with the artifact summary above and the unsigned-build warning.
+
 ## Local commands
 
 ```bash
