@@ -2,7 +2,6 @@ import { Bot, CheckCircle2, FileText, Info, User } from 'lucide-react';
 import type { Evidence, ProviderIconKey, ReviewState } from '../contracts.js';
 import { Badge } from './components/ui/badge.js';
 import { Button } from './components/ui/button.js';
-import { Checkbox } from './components/ui/checkbox.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './components/ui/dialog.js';
 import { Disclosure } from './components/ui/disclosure.js';
 import { cn } from './components/ui/utils.js';
@@ -23,6 +22,7 @@ interface Props {
   allowedParts?: string[];
   inspectState?: InspectState;
   onTogglePart: (evidence: Evidence, partId: string, checked: boolean) => void;
+  onToggleEvidence: (evidenceId: string, checked: boolean) => void;
   onInspect: (evidenceId: string) => void;
   onClose: () => void;
   returnFocusTo?: HTMLElement | null;
@@ -37,7 +37,7 @@ function providerIconForSource(sourceType: string | undefined): ProviderIconKey 
 
 export function SnippetChatDialog({
   evidence, state, sourceLabel, sourceType, checked, pinned, busy, allowedParts, inspectState,
-  onTogglePart, onInspect, onClose, returnFocusTo,
+  onTogglePart, onToggleEvidence, onInspect, onClose, returnFocusTo,
 }: Props) {
   const { t, locale } = useI18n();
   const parts = evidence.metadata.parts ?? [];
@@ -91,9 +91,22 @@ export function SnippetChatDialog({
                     <strong className="font-medium text-secondary-foreground">{sourceLabel}</strong>
                     <time dateTime={evidence.timestamp}>{formatLocal(evidence.timestamp, state.profile.timezone, locale)}</time>
                   </div>
-                  <div className="snippet whitespace-pre-wrap rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3 text-[14px] leading-relaxed text-secondary-foreground shadow-sm">
+                  <button
+                    type="button"
+                    className={cn(
+                      'snippet block w-full cursor-pointer whitespace-pre-wrap rounded-2xl rounded-tl-sm border px-4 py-3 text-left text-[14px] leading-relaxed transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      checked
+                        ? 'border-brand-border bg-brand-soft text-foreground shadow-sm hover:brightness-105'
+                        : 'border-border/70 bg-muted/30 text-muted-foreground opacity-55 shadow-none hover:opacity-80',
+                    )}
+                    aria-pressed={checked}
+                    aria-label={`${sourceLabel} · ${formatLocal(evidence.timestamp, state.profile.timezone, locale)} · ${checked ? t('threads.snippetIncluded') : t('threads.snippetExcluded')}`}
+                    title={checked ? t('threads.snippetIncluded') : t('threads.snippetExcluded')}
+                    disabled={pinned || busy}
+                    onClick={() => onToggleEvidence(evidence.id, !checked)}
+                  >
                     {evidence.excerpt}
-                  </div>
+                  </button>
                 </div>
               </div>
             </div>
@@ -115,17 +128,23 @@ export function SnippetChatDialog({
                       <div className="snippet-meta mb-1 flex flex-wrap items-center gap-2 text-[11.5px] font-medium uppercase tracking-wide">
                         <span>{actorLabel}</span>
                         <time dateTime={part.timestamp} className="normal-case tracking-normal">{formatLocal(part.timestamp, state.profile.timezone, locale)}</time>
-                        <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 normal-case tracking-normal">
-                          <Checkbox
-                            aria-label={`${part.actor} · ${formatLocal(part.timestamp, state.profile.timezone, locale)}`}
-                            checked={included}
-                            disabled={pinned || busy}
-                            onCheckedChange={(value) => onTogglePart(evidence, part.id, value === true)}
-                          />
-                          <span>{t('threads.includePart')}</span>
-                        </label>
                       </div>
-                      <p className="snippet whitespace-pre-wrap text-[13.5px] leading-relaxed text-secondary-foreground">{part.text}</p>
+                      <button
+                        type="button"
+                        className={cn(
+                          'snippet block w-full cursor-pointer whitespace-pre-wrap rounded-lg border px-2.5 py-1.5 text-left text-[13.5px] leading-relaxed transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          included
+                            ? 'border-brand-border bg-brand-soft text-foreground'
+                            : 'border-border/70 bg-muted/30 text-muted-foreground opacity-55',
+                        )}
+                        aria-pressed={included}
+                        aria-label={`${actorLabel} · ${formatLocal(part.timestamp, state.profile.timezone, locale)} · ${included ? t('threads.snippetIncluded') : t('threads.snippetExcluded')}`}
+                        title={included ? t('threads.snippetIncluded') : t('threads.snippetExcluded')}
+                        disabled={pinned || busy}
+                        onClick={() => onTogglePart(evidence, part.id, !included)}
+                      >
+                        {part.text}
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -152,25 +171,24 @@ export function SnippetChatDialog({
                     )}>
                       <strong className="font-medium text-secondary-foreground">{actorLabel}</strong>
                       <time dateTime={part.timestamp} className="tabular-nums">{formatLocal(part.timestamp, state.profile.timezone, locale)}</time>
-                      <label className="inline-flex cursor-pointer items-center gap-1.5">
-                        <Checkbox
-                          aria-label={`${part.actor} · ${formatLocal(part.timestamp, state.profile.timezone, locale)}`}
-                          checked={included}
-                          disabled={pinned || busy}
-                          onCheckedChange={(value) => onTogglePart(evidence, part.id, value === true)}
-                        />
-                        <span>{t('threads.includePart')}</span>
-                      </label>
                     </div>
-                    <div className={cn(
-                      'snippet whitespace-pre-wrap rounded-2xl px-4 py-3 text-[14px] leading-relaxed shadow-sm',
-                      isUser
-                        ? 'rounded-tr-sm border border-brand-border bg-brand-soft text-foreground'
-                        : 'rounded-tl-sm border border-border bg-card text-secondary-foreground',
-                      !included && 'opacity-60',
-                    )}>
+                    <button
+                      type="button"
+                      className={cn(
+                        'snippet block w-full cursor-pointer whitespace-pre-wrap rounded-2xl border px-4 py-3 text-left text-[14px] leading-relaxed transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        isUser ? 'rounded-tr-sm' : 'rounded-tl-sm',
+                        included
+                          ? 'border-brand-border bg-brand-soft text-foreground shadow-sm hover:brightness-105'
+                          : 'border-border/70 bg-muted/30 text-muted-foreground opacity-55 shadow-none hover:opacity-80',
+                      )}
+                      aria-pressed={included}
+                      aria-label={`${actorLabel} · ${formatLocal(part.timestamp, state.profile.timezone, locale)} · ${included ? t('threads.snippetIncluded') : t('threads.snippetExcluded')}`}
+                      title={included ? t('threads.snippetIncluded') : t('threads.snippetExcluded')}
+                      disabled={pinned || busy}
+                      onClick={() => onTogglePart(evidence, part.id, !included)}
+                    >
                       {part.text}
-                    </div>
+                    </button>
                   </div>
                 </div>
               </div>

@@ -252,6 +252,7 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
           allowedParts={selectedParts[activeEvidence.id]}
           inspectState={inspected[activeEvidence.id]}
           onTogglePart={onTogglePart}
+          onToggleEvidence={onToggle}
           onInspect={(id) => { void inspect(id); }}
           onClose={() => setActiveEvidenceId(null)}
           returnFocusTo={chatTriggerRef.current}

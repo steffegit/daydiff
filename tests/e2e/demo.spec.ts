@@ -90,7 +90,14 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(snippetDialog).toBeVisible();
   await expect(snippetDialog.getByRole('log', { name: 'Conversation snippets' })).toBeVisible();
   await expect(snippetDialog.locator('.snippet-row')).toHaveCount(4);
-  await expect(snippetDialog.locator('.snippet-row').first().getByRole('checkbox')).toBeChecked();
+  const firstSnippet = snippetDialog.locator('.snippet-row').first().getByRole('button');
+  await expect(firstSnippet).toHaveAttribute('aria-pressed', 'true');
+  await expect(snippetDialog).toContainText('4 of 4 snippets included');
+  await firstSnippet.click();
+  await expect(firstSnippet).toHaveAttribute('aria-pressed', 'false');
+  await expect(snippetDialog).toContainText('3 of 4 snippets included');
+  await firstSnippet.click();
+  await expect(firstSnippet).toHaveAttribute('aria-pressed', 'true');
   await expect(snippetDialog).toContainText('4 of 4 snippets included');
   await snippetDialog.getByRole('button', { name: 'Close conversation' }).click();
   await expect(snippetDialog).toBeHidden();
