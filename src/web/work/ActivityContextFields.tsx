@@ -1,4 +1,6 @@
 import { WORK_ROLES, type Client, type Project } from '../../contracts.js';
+import { Label } from '../components/ui/label.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select.js';
 import { useI18n, type TranslationKey } from '../i18n.js';
 
 export interface ActivityContextValue {
@@ -14,19 +16,22 @@ interface Props {
   projects: Project[];
   value: ActivityContextValue;
   onChange: (next: ActivityContextValue) => void;
+  idPrefix?: string;
 }
 
-export function ActivityContextFields({ clients, projects, value, onChange }: Props) {
+const NONE = '__none__';
+const LEGACY = '__legacy__';
+
+export function ActivityContextFields({ clients, projects, value, onChange, idPrefix = 'ctx' }: Props) {
   const { t } = useI18n();
-  const clientSelectValue = value.clientId ?? (value.client ? '__legacy__' : '');
-  const selectedClient = clients.find((client) => client.id === value.clientId) ?? null;
-  const projectSelectValue = value.projectId ?? (value.project ? '__legacy__' : '');
+  const clientSelectValue = value.clientId ?? (value.client ? LEGACY : NONE);
+  const projectSelectValue = value.projectId ?? (value.project ? LEGACY : NONE);
   const availableProjects = projects.filter((project) => {
     if (!value.clientId) return true;
     return project.clientId === value.clientId || project.clientId === null;
   });
-  const roleValue = value.role ?? '';
-  const roleOptions = [...new Set<string>([...WORK_ROLES, ...(roleValue ? [roleValue] : [])])];
+  const roleValue = value.role ?? NONE;
+  const roleOptions = [...new Set<string>([...WORK_ROLES, ...(value.role ? [value.role] : [])])];
   const roleLabel = (role: string): string => {
     const key = `work.role.${role}` as TranslationKey;
     const translated = t(key);
@@ -34,8 +39,8 @@ export function ActivityContextFields({ clients, projects, value, onChange }: Pr
   };
 
   const selectClient = (raw: string): void => {
-    if (raw === '__legacy__') return;
-    if (!raw) {
+    if (raw === LEGACY) return;
+    if (raw === NONE) {
       const currentProject = projects.find((project) => project.id === value.projectId);
       const clearProject = Boolean(currentProject && currentProject.clientId !== null);
       onChange({
@@ -55,8 +60,8 @@ export function ActivityContextFields({ clients, projects, value, onChange }: Pr
   };
 
   const selectProject = (raw: string): void => {
-    if (raw === '__legacy__') return;
-    if (!raw) {
+    if (raw === LEGACY) return;
+    if (raw === NONE) {
       onChange({ ...value, projectId: null, project: '' });
       return;
     }
@@ -72,33 +77,59 @@ export function ActivityContextFields({ clients, projects, value, onChange }: Pr
     onChange({ ...value, projectId: project.id, project: project.name });
   };
 
+  const selectedClient = clients.find((client) => client.id === value.clientId);
+
   return (
     <>
-      <label>{t('activity.client')}
-        <select aria-label={t('activity.client')} value={clientSelectValue} onChange={(event) => selectClient(event.target.value)}>
-          <option value="">{t('work.noClient')}</option>
-          {value.client && !value.clientId && <option value="__legacy__">{value.client} ({t('work.unlinked')})</option>}
-          {clients.map((client) => (
-            <option key={client.id} value={client.id}>{client.code ? `${client.code} · ${client.name}` : client.name}</option>
-          ))}
-        </select>
-      </label>
-      <label>{t('activity.project')}
-        <select aria-label={t('activity.project')} value={projectSelectValue} onChange={(event) => selectProject(event.target.value)}>
-          <option value="">{t('work.noProject')}</option>
-          {value.project && !value.projectId && <option value="__legacy__">{value.project} ({t('work.unlinked')})</option>}
-          {availableProjects.map((project) => (
-            <option key={project.id} value={project.id}>{project.code ? `${project.code} · ${project.name}` : project.name}</option>
-          ))}
-        </select>
-      </label>
-      <label>{t('work.role')}
-        <select aria-label={t('work.role')} value={roleValue} onChange={(event) => onChange({ ...value, role: event.target.value || null })}>
-          <option value="">{t('work.noRole')}</option>
-          {roleOptions.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
-        </select>
-      </label>
-      {selectedClient?.color && <span className="work-context-color-hint" aria-hidden="true" style={{ background: selectedClient.color }} />}
+      <div className="grid gap-2">
+        <Label htmlFor={`${idPrefix}-client`} className="flex items-center gap-2">
+          {t('activity.client')}
+          {selectedClient?.color && <span className="size-2 rounded-full" style={{ background: selectedClient.color }} aria-hidden="true" />}
+        </Label>
+        <Select value={clientSelectValue} onValueChange={selectClient}>
+          <SelectTrigger id={`${idPrefix}-client`} aria-label={t('activity.client')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>{t('work.noClient')}</SelectItem>
+            {value.client && !value.clientId && <SelectItem value={LEGACY}>{value.client} ({t('work.unlinked')})</SelectItem>}
+            {clients.map((client) => (
+              <SelectItem key={client.id} value={client.id}>{client.code ? `${client.code} · ${client.name}` : client.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor={`${idPrefix}-project`}>{t('activity.project')}</Label>
+        <Select value={projectSelectValue} onValueChange={selectProject}>
+          <SelectTrigger id={`${idPrefix}-project`} aria-label={t('activity.project')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItemNone label={t('work.noProject')} />
+            {value.project && !value.projectId && <SelectItem value={LEGACY}>{value.project} ({t('work.unlinked')})</SelectItem>}
+            {availableProjects.map((project) => (
+              <SelectItem key={project.id} value={project.id}>{project.code ? `${project.code} · ${project.name}` : project.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor={`${idPrefix}-role`}>{t('work.role')}</Label>
+        <Select value={roleValue} onValueChange={(raw) => onChange({ ...value, role: raw === NONE ? null : raw })}>
+          <SelectTrigger id={`${idPrefix}-role`} aria-label={t('work.role')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>{t('work.noRole')}</SelectItem>
+            {roleOptions.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
     </>
   );
+}
+
+function SelectItemNone({ label }: { label: string }) {
+  return <SelectItem value={NONE}>{label}</SelectItem>;
 }

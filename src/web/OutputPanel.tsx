@@ -1,11 +1,19 @@
+import { Check, Copy, Download, FileText, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Allocation, Audience, Locale, OutputFormat, ReportResult, ReviewState } from '../contracts.js';
 import { api } from './api.js';
+import { Badge } from './components/ui/badge.js';
+import { Button } from './components/ui/button.js';
+import { Card } from './components/ui/card.js';
+import { Input } from './components/ui/input.js';
+import { Label } from './components/ui/label.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
+import { Switch } from './components/ui/switch.js';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs.js';
 import { useI18n, type TranslationKey } from './i18n.js';
 import { downloadText, formatDuration } from './time.js';
 
 const AUDIENCES: Audience[] = ['daily', 'weekly', 'handover', 'client', 'worklog', 'allocation'];
-
 const FORMAT_LABEL: Record<OutputFormat, string> = { markdown: 'Markdown', json: 'JSON', csv: 'CSV' };
 
 interface Props {
@@ -127,121 +135,176 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
 
   return (
     <section className="panel output-panel" aria-labelledby="output-heading">
-      <div className="panel-heading output-header">
-        <div>
-          <p className="step-label">{t('output.step')}</p>
-          <h2 id="output-heading">{t('output.heading')}</h2>
-        </div>
-        <span className="count-chip">{locale.toUpperCase()} · {format}</span>
-      </div>
-      <div className="output-tabs">
-        <div className="audience-tabs" role="tablist" aria-label={t('output.audienceAria')}>
-          {AUDIENCES.map((item) => (
-            <button key={item} type="button" role="tab" aria-selected={audience === item}
-              className={`audience-tab ${audience === item ? 'is-active' : ''}`} onClick={() => setAudience(item)}>
-              {audienceLabel(item)}
-            </button>
-          ))}
-        </div>
-        <p className="audience-hint">{audienceHint(audience)}</p>
-      </div>
-      <div className="output-controls output-toolbar">
-        <label>{t('output.format')}
-          <select value={format} onChange={(event) => setFormat(event.target.value as OutputFormat)}>
-            {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <option key={value} value={value}>{FORMAT_LABEL[value]}</option>)}
-          </select>
-        </label>
-        <label className="inline-check">
-          <input type="checkbox" checked={noDiacritics} onChange={(event) => setNoDiacritics(event.target.checked)} /> {t('output.noDiacritics')}
-        </label>
-        <button type="button" className="primary-button" disabled={generating || busy} onClick={() => { void generate(); }}>
-          {generating ? t('output.generating') : t('output.generate')}
-        </button>
-      </div>
-      <p className="privacy-note">{t('output.privacyNote')}</p>
-
-      {report && (
-        <div className="preview-block">
-          <div className="preview-meta">
-            <div>
-              <strong>{report.stale ? t('output.stale') : t('output.saved')}</strong>
-              <span>{report.audience} · {report.locale} · {report.format} · {report.id}</span>
-            </div>
-            <div className="preview-actions">
-              <button type="button" className="text-button" onClick={() => { void navigator.clipboard?.writeText(report.content); onToast(t('output.copyToast')); }}>{t('common.copy')}</button>
-              <button type="button" className="text-button" onClick={() => downloadText(`daydiff-${report.audience}-${report.locale}.${report.format === 'markdown' ? 'md' : report.format}`, report.content, mime)}>{t('common.download')}</button>
-            </div>
+      <div className="panel-heading mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-4">
+          <span className="mt-0.5 hidden size-9 shrink-0 items-center justify-center rounded-full border border-brand-border bg-brand-soft text-[14px] font-semibold text-brand sm:flex" aria-hidden="true">4</span>
+          <div className="min-w-0">
+            <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-brand">{t('output.step')}</p>
+            <h2 id="output-heading" className="text-xl font-semibold tracking-tight sm:text-[22px]">{t('output.heading')}</h2>
+            <p className="mt-1.5 max-w-2xl text-[14.5px] leading-relaxed text-muted-foreground">{t('output.subtitle')}</p>
           </div>
-          {report.stale && <p className="stale-banner" role="alert">{t('output.staleBanner')}</p>}
-          {report.warnings.length > 0 && <ul className="report-warnings">{report.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
-          <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>
         </div>
-      )}
-      {!report && <div className="empty-state preview-empty"><strong>{t('output.emptyTitle')}</strong><p>{t('output.emptyBody')}</p></div>}
+        <Badge variant="neutral" className="count-chip px-3 py-1 text-[13px]">{locale.toUpperCase()} · {format}</Badge>
+      </div>
 
-      {audience === 'allocation' && (
-        <div className="allocation-panel">
-          <h3>{t('output.allocationLines')}</h3>
-          <p className="micro-copy">{t('output.allocationNote')}</p>
-          {allocations.length === 0 && <p className="micro-copy">{t('output.noConfirmedTime')}</p>}
-          <div className="allocation-list">
-            {allocations.map((allocation) => (
-              <div key={allocation.id} className={`allocation-row ${allocation.parentId ? 'is-child' : ''}`}>
-                <div className="allocation-main">
-                  <strong>{allocation.project ?? t('output.unknownProject')} {allocation.issue ? `· ${allocation.issue}` : t('output.unmatched')}</strong>
-                  <span>{formatDuration(allocation.seconds, locale)} · {allocation.costCenter ?? t('output.noCostCenter')} · {allocation.budgetCategory ?? t('output.noBudgetCategory')}</span>
-                  <span className={`suggestion suggestion-${allocation.suggestion.toLowerCase()}`}>{allocation.suggestion}</span>
-                  <span>{allocation.estimatedCost !== null ? `${allocation.estimatedCost} ${allocation.currency ?? ''}` : t('output.costUnknown')}</span>
-                  <span className="policy-ref">{allocation.policyVersion ? t('output.policyVersion', { version: allocation.policyVersion }) : t('output.noPolicy')} · {allocation.reviewState} · {t('output.approvedBlank')}</span>
-                  <p className="rationale">{allocation.rationale}</p>
-                </div>
-                {!allocation.parentId && allocation.seconds >= 2 && splitId !== allocation.id && (
-                  <button type="button" className="text-button" onClick={() => openSplit(allocation)}>{t('output.splitLine')}</button>
-                )}
-                {splitId === allocation.id && (
-                  <form className="split-allocation-form" onSubmit={(event) => { event.preventDefault(); void submitSplit(allocation); }}>
-                    <fieldset>
-                      <legend>{t('output.line1')}</legend>
-                      <label>{t('output.seconds')}<input type="number" value={splitA.seconds} onChange={(event) => setSplitA({ ...splitA, seconds: event.target.value })} /></label>
-                      <label>{t('output.phase')}<input value={splitA.phase} onChange={(event) => setSplitA({ ...splitA, phase: event.target.value })} /></label>
-                      <label>{t('output.workType')}<input value={splitA.workType} onChange={(event) => setSplitA({ ...splitA, workType: event.target.value })} /></label>
-                    </fieldset>
-                    <fieldset>
-                      <legend>{t('output.line2')}</legend>
-                      <label>{t('output.seconds')}<input type="number" value={splitB.seconds} onChange={(event) => setSplitB({ ...splitB, seconds: event.target.value })} /></label>
-                      <label>{t('output.phase')}<input value={splitB.phase} onChange={(event) => setSplitB({ ...splitB, phase: event.target.value })} /></label>
-                      <label>{t('output.workType')}<input value={splitB.workType} onChange={(event) => setSplitB({ ...splitB, workType: event.target.value })} /></label>
-                    </fieldset>
-                    <p className="micro-copy">{t('output.reconciles', { sum: Number(splitA.seconds) + Number(splitB.seconds), total: allocation.seconds })}</p>
-                    <div className="form-actions">
-                      <button type="submit" className="secondary-button">{t('output.applySplit')}</button>
-                      <button type="button" className="text-button" onClick={() => setSplitId(null)}>{t('common.cancel')}</button>
-                    </div>
-                  </form>
-                )}
-              </div>
+      <Tabs value={audience} onValueChange={(value) => setAudience(value as Audience)}>
+        <div className="output-tabs space-y-3">
+          <TabsList className="audience-tabs h-auto w-full flex-wrap justify-start gap-1 sm:w-auto" aria-label={t('output.audienceAria')}>
+            {AUDIENCES.map((item) => (
+              <TabsTrigger key={item} value={item} className="audience-tab">
+                {audienceLabel(item)}
+              </TabsTrigger>
             ))}
-          </div>
-          {totalsByCurrency.size > 0 && (
-            <div className="currency-totals">
-              {[...totalsByCurrency.entries()].map(([currency, total]) => (
-                <span key={currency}><strong>{currency}</strong> {total.missing > 0 ? t('output.unknownMissingRate', { count: total.missing }) : total.cost.toFixed(2)} · {formatDuration(total.seconds, locale)}</span>
-              ))}
+          </TabsList>
+          <p className="audience-hint text-[14px] leading-relaxed text-muted-foreground">{audienceHint(audience)}</p>
+        </div>
+
+        <TabsContent value={audience} className="mt-5 space-y-5">
+          <Card className="output-controls p-4 sm:p-5">
+            <div className="output-toolbar flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+              <div className="flex flex-wrap items-end gap-4">
+                <div className="grid w-[160px] gap-2">
+                  <Label htmlFor="output-format">{t('output.format')}</Label>
+                  <Select value={format} onValueChange={(value) => setFormat(value as OutputFormat)}>
+                    <SelectTrigger id="output-format" aria-label={t('output.format')}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <SelectItem key={value} value={value}>{FORMAT_LABEL[value]}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="inline-check flex items-center gap-3 pb-2">
+                  <Switch id="output-nodiacritics" aria-label={t('output.noDiacritics')} checked={noDiacritics} onCheckedChange={setNoDiacritics} />
+                  <Label htmlFor="output-nodiacritics" className="cursor-pointer text-[14px] font-normal text-secondary-foreground">{t('output.noDiacritics')}</Label>
+                </div>
+              </div>
+              <Button variant="primary" size="lg" disabled={generating || busy} onClick={() => { void generate(); }}>
+                {generating ? <RefreshCw className="animate-spin" /> : <Sparkles />}
+                {generating ? t('output.generating') : t('output.generate')}
+              </Button>
+            </div>
+            <p className="privacy-note mt-4 flex items-center gap-2 border-t border-border pt-3 text-[13px] text-muted-foreground">
+              <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden="true" />
+              {t('output.privacyNote')}
+            </p>
+          </Card>
+
+          {report ? (
+            <Card className="preview-block overflow-hidden">
+              <div className="preview-meta flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  {report.stale ? <RefreshCw className="mt-0.5 size-4 shrink-0 text-warning" /> : <Check className="mt-0.5 size-4 shrink-0 text-success" />}
+                  <div className="min-w-0">
+                    <strong className="block text-[14.5px] font-semibold">{report.stale ? t('output.stale') : t('output.saved')}</strong>
+                    <span className="mt-0.5 block break-all text-[12.5px] text-muted-foreground">{report.audience} · {report.locale} · {report.format} · {report.id}</span>
+                  </div>
+                </div>
+                <div className="preview-actions flex items-center gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => { void navigator.clipboard?.writeText(report.content); onToast(t('output.copyToast')); }}>
+                    <Copy />
+                    {t('common.copy')}
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => downloadText(`daydiff-${report.audience}-${report.locale}.${extension}`, report.content, mime)}>
+                    <Download />
+                    {t('common.download')}
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-3 p-5">
+                {report.stale && <p className="stale-banner rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-[13.5px] text-warning" role="alert">{t('output.staleBanner')}</p>}
+                {report.warnings.length > 0 && (
+                  <ul className="report-warnings space-y-1 rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 pl-7 text-[13.5px] text-warning">
+                    {report.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                  </ul>
+                )}
+                <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>
+              </div>
+            </Card>
+          ) : (
+            <div className="empty-state preview-empty rounded-xl border border-dashed border-input bg-muted/30 px-5 py-12 text-center">
+              <FileText className="mx-auto mb-2 size-6 text-muted-foreground" />
+              <strong className="block text-[15px] font-semibold text-foreground">{t('output.emptyTitle')}</strong>
+              <p className="mt-1 text-[14px] text-muted-foreground">{t('output.emptyBody')}</p>
             </div>
           )}
-        </div>
-      )}
 
-      <div className="checkpoint-box">
-        <div>
-          <strong>{t('output.checkpoint')}</strong>
-          <p>{state.profile.checkpoint ? t('output.lastFinalized', { time: state.profile.checkpoint }) : t('output.notFinalized')}</p>
-        </div>
-        <button type="button" className="secondary-button" disabled={busy || generating} onClick={() => { void finalize(); }}>
-          {t('output.finalize')}
-        </button>
-      </div>
-      <p className="micro-copy">{t('output.finalizeNote')}</p>
+          {audience === 'allocation' && (
+            <Card className="allocation-panel p-5">
+              <h3 className="text-[16px] font-semibold">{t('output.allocationLines')}</h3>
+              <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('output.allocationNote')}</p>
+              {allocations.length === 0 && <p className="mt-3 text-[13.5px] text-muted-foreground">{t('output.noConfirmedTime')}</p>}
+              <div className="allocation-list mt-4 space-y-3">
+                {allocations.map((allocation) => (
+                  <div key={allocation.id} className={`allocation-row rounded-xl border border-border bg-background/50 p-4 ${allocation.parentId ? 'is-child ml-4 border-l-2 border-l-brand-border' : ''}`}>
+                    <div className="allocation-main flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <strong className="block text-[14.5px] font-semibold">{allocation.project ?? t('output.unknownProject')} {allocation.issue ? `· ${allocation.issue}` : t('output.unmatched')}</strong>
+                        <span className="block text-[13.5px] text-muted-foreground">{formatDuration(allocation.seconds, locale)} · {allocation.costCenter ?? t('output.noCostCenter')} · {allocation.budgetCategory ?? t('output.noBudgetCategory')}</span>
+                        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                          <span className={`suggestion suggestion-${allocation.suggestion.toLowerCase()}`}><Badge variant={allocation.suggestion === 'UNCLASSIFIED' ? 'warning' : 'brand'}>{allocation.suggestion}</Badge></span>
+                          <span className="text-secondary-foreground">{allocation.estimatedCost !== null ? `${allocation.estimatedCost} ${allocation.currency ?? ''}` : t('output.costUnknown')}</span>
+                        </div>
+                        <span className="policy-ref block text-[12.5px] text-muted-foreground">{allocation.policyVersion ? t('output.policyVersion', { version: allocation.policyVersion }) : t('output.noPolicy')} · {allocation.reviewState} · {t('output.approvedBlank')}</span>
+                        <p className="rationale text-[13.5px] leading-relaxed text-muted-foreground">{allocation.rationale}</p>
+                      </div>
+                      {!allocation.parentId && allocation.seconds >= 2 && splitId !== allocation.id && (
+                        <Button variant="secondary" size="sm" onClick={() => openSplit(allocation)}>{t('output.splitLine')}</Button>
+                      )}
+                    </div>
+                    {splitId === allocation.id && (
+                      <form className="split-allocation-form mt-4 border-t border-border pt-4" onSubmit={(event) => { event.preventDefault(); void submitSplit(allocation); }}>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <fieldset className="rounded-lg border border-border p-4">
+                            <legend className="px-1 text-[13px] font-medium text-muted-foreground">{t('output.line1')}</legend>
+                            <div className="grid gap-3">
+                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.seconds')}<Input type="number" value={splitA.seconds} onChange={(event) => setSplitA({ ...splitA, seconds: event.target.value })} /></label>
+                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.phase')}<Input value={splitA.phase} onChange={(event) => setSplitA({ ...splitA, phase: event.target.value })} /></label>
+                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.workType')}<Input value={splitA.workType} onChange={(event) => setSplitA({ ...splitA, workType: event.target.value })} /></label>
+                            </div>
+                          </fieldset>
+                          <fieldset className="rounded-lg border border-border p-4">
+                            <legend className="px-1 text-[13px] font-medium text-muted-foreground">{t('output.line2')}</legend>
+                            <div className="grid gap-3">
+                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.seconds')}<Input type="number" value={splitB.seconds} onChange={(event) => setSplitB({ ...splitB, seconds: event.target.value })} /></label>
+                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.phase')}<Input value={splitB.phase} onChange={(event) => setSplitB({ ...splitB, phase: event.target.value })} /></label>
+                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.workType')}<Input value={splitB.workType} onChange={(event) => setSplitB({ ...splitB, workType: event.target.value })} /></label>
+                            </div>
+                          </fieldset>
+                        </div>
+                        <p className="mt-3 text-[13px] text-muted-foreground">{t('output.reconciles', { sum: Number(splitA.seconds) + Number(splitB.seconds), total: allocation.seconds })}</p>
+                        <div className="form-actions mt-3 flex flex-wrap items-center gap-2">
+                          <Button type="submit" variant="primary" size="sm">{t('output.applySplit')}</Button>
+                          <Button variant="ghost" size="sm" onClick={() => setSplitId(null)}>{t('common.cancel')}</Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {totalsByCurrency.size > 0 && (
+                <div className="currency-totals mt-4 flex flex-wrap gap-x-5 gap-y-1.5 border-t border-border pt-4 text-[13.5px] text-muted-foreground">
+                  {[...totalsByCurrency.entries()].map(([currency, total]) => (
+                    <span key={currency}><strong className="text-foreground">{currency}</strong> {total.missing > 0 ? t('output.unknownMissingRate', { count: total.missing }) : total.cost.toFixed(2)} · {formatDuration(total.seconds, locale)}</span>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
+
+          <Card className="checkpoint-box flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="min-w-0">
+              <strong className="text-[15px] font-semibold">{t('output.checkpoint')}</strong>
+              <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{state.profile.checkpoint ? t('output.lastFinalized', { time: state.profile.checkpoint }) : t('output.notFinalized')}</p>
+            </div>
+            <Button variant="secondary" disabled={busy || generating} onClick={() => { void finalize(); }}>
+              <Check />
+              {t('output.finalize')}
+            </Button>
+          </Card>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">{t('output.finalizeNote')}</p>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

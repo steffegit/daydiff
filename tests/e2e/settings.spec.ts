@@ -40,49 +40,30 @@ test.beforeEach(async ({ request }) => {
   });
 });
 
-test('settings dialog opens, navigates with clicks and keyboard, searches, traps focus and closes with Escape', async ({ page }) => {
+test('settings dialog opens, navigates, traps focus and closes with Escape', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
   const settingsButton = page.locator('.side-nav').getByRole('button', { name: 'Settings' });
   await settingsButton.click();
   const dialog = page.getByRole('dialog', { name: 'Settings' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: 'General & appearance' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Appearance & language' })).toBeVisible();
   expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true);
 
   const sectionNames = [
-    'General & appearance', 'Providers', 'Clients & projects', 'Sources & imports',
-    'Policy', 'Jira delivery', 'Retention & storage', 'Advanced & developer',
+    'Appearance & language', 'Providers', 'Clients & projects', 'Sources',
+    'Policy', 'Jira', 'Retention & storage', 'Advanced',
   ];
   for (const name of sectionNames) {
-    await expect(dialog.getByRole('button', { name })).toBeVisible();
+    await expect(dialog.getByRole('tab', { name })).toBeVisible();
   }
 
-  await dialog.getByRole('button', { name: 'Sources & imports' }).click();
-  await expect(dialog.getByRole('heading', { name: 'Sources & imports' })).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Sources' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
   await expect(dialog).toContainText('Connected sources');
-  await expect(dialog).toContainText('Add a local source');
 
-  const generalNav = dialog.getByRole('button', { name: 'General & appearance' });
-  await generalNav.focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(generalNav).not.toHaveAttribute('aria-current', 'page');
-  await expect(dialog.getByRole('button', { name: 'Providers' })).toHaveAttribute('aria-current', 'page');
+  await dialog.getByRole('tab', { name: 'Providers' }).click();
   await expect(dialog.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible();
-  await page.keyboard.press('End');
-  await expect(dialog.getByRole('button', { name: 'Advanced & developer' })).toHaveAttribute('aria-current', 'page');
-  await page.keyboard.press('Home');
-  await expect(generalNav).toHaveAttribute('aria-current', 'page');
-
-  const search = dialog.getByRole('searchbox', { name: 'Search settings' });
-  await search.fill('sqlite');
-  await expect(dialog.getByRole('button', { name: 'Retention & storage' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Advanced & developer' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Policy' })).toHaveCount(0);
-  await search.fill('zzzz-no-match');
-  await expect(dialog).toContainText('No settings match');
-  await dialog.getByRole('button', { name: 'Clear search' }).click();
-  await expect(dialog.getByRole('button', { name: 'Policy' })).toBeVisible();
 
   for (let index = 0; index < 10; index += 1) await page.keyboard.press('Tab');
   expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true);
@@ -93,7 +74,7 @@ test('settings dialog opens, navigates with clicks and keyboard, searches, traps
 
   await settingsButton.click();
   const reopened = page.getByRole('dialog', { name: 'Settings' });
-  await reopened.getByRole('button', { name: 'Close settings' }).click();
+  await reopened.getByRole('button', { name: 'Close' }).click();
   await expect(reopened).toBeHidden();
 });
 
@@ -101,17 +82,19 @@ test('general settings change theme, language and timezone, persist through the 
   await page.goto(ROUTE);
   const dialog = await openSettings(page);
 
-  await dialog.getByRole('radio', { name: /^Light/ }).check();
+  await dialog.getByRole('button', { name: 'Light' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await expect.poll(async () => (await getSettings(page)).theme).toBe('light');
 
-  await dialog.getByLabel('Timezone').selectOption('Europe/London');
+  await dialog.getByRole('combobox', { name: 'Timezone' }).click();
+  await page.getByRole('option', { name: 'Europe/London' }).click();
   await expect.poll(async () => (await getSettings(page)).timezone).toBe('Europe/London');
   await expect.poll(async () => (await getState(page)).profile.timezone).toBe('Europe/London');
 
-  await dialog.getByLabel('Language').selectOption('ro');
+  await dialog.getByTestId('settings-language-select').click();
+  await page.getByRole('option', { name: 'Română' }).click();
   await expect(page.locator('.side-nav')).toContainText('Setări');
-  await expect(dialog.getByRole('heading', { name: 'General și aspect' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Aspect și limbă' })).toBeVisible();
   await expect.poll(async () => (await getSettings(page)).locale).toBe('ro');
   await expect.poll(async () => (await getState(page)).profile.locale).toBe('ro');
   expect(await getSettings(page)).toMatchObject({ locale: 'ro', theme: 'light', timezone: 'Europe/London' });
@@ -124,32 +107,32 @@ test('general settings change theme, language and timezone, persist through the 
   await expect(page.locator('.side-nav')).toContainText('Revizuire');
 });
 
-test('section slots render, retention cutoff preference is saved, and advanced shows raw diagnostics', async ({ page }) => {
+test('settings sections show providers, clients, policy, Jira, retention cutoff preference and advanced diagnostics', async ({ page }) => {
   await page.goto(ROUTE);
   const dialog = await openSettings(page);
 
-  await dialog.getByRole('button', { name: 'Providers' }).click();
-  await expect(dialog).toContainText('Agent providers');
+  await dialog.getByRole('tab', { name: 'Providers' }).click();
+  await expect(dialog).toContainText('Choose which agent providers');
   await expect(dialog).toContainText('Review exclusions');
   await expect(dialog.locator('.provider-card').first()).toBeVisible();
   await expect(dialog).toContainText('No provider defaults saved yet.');
 
-  await dialog.getByRole('button', { name: 'Clients & projects' }).click();
+  await dialog.getByRole('tab', { name: 'Clients & projects' }).click();
   await expect(dialog).toContainText('How you work');
   await expect(dialog).toContainText('Northwind');
   await expect(dialog).toContainText('Customer Portal');
   await expect(dialog).toContainText('No client defaults saved yet.');
 
-  await dialog.getByRole('button', { name: 'Policy' }).click();
-  await expect(dialog).toContainText(/Active policy|No policy active/);
+  await dialog.getByRole('tab', { name: 'Policy' }).click();
+  await expect(dialog).toContainText(/Active policy|No policy/);
 
-  await dialog.getByRole('button', { name: 'Jira delivery' }).click();
+  await dialog.getByRole('tab', { name: 'Jira' }).click();
   await expect(dialog).toContainText('Connection');
-  await expect(dialog).toContainText('Worklog drafts');
+  await expect(dialog).toContainText('Prepare drafts from current selection');
 
-  await dialog.getByRole('button', { name: 'Retention & storage' }).click();
-  await expect(dialog).toContainText('Local data usage');
-  const cutoff = dialog.getByLabel('Delete indexed evidence before (UTC)');
+  await dialog.getByRole('tab', { name: 'Retention & storage' }).click();
+  await expect(dialog).toContainText('Storage overview');
+  const cutoff = dialog.locator('#retention-before');
   await cutoff.fill('2026-03-01T00:00:00.000Z');
   await dialog.getByRole('button', { name: 'Save as default cutoff' }).click();
   await expect(page.locator('.toast')).toContainText('Default retention cutoff saved.');
@@ -158,12 +141,11 @@ test('section slots render, retention cutoff preference is saved, and advanced s
     return settings.retention?.cutoff;
   }).toBe('2026-03-01T00:00:00.000Z');
 
-  await dialog.getByRole('button', { name: 'Advanced & developer' }).click();
+  await dialog.getByRole('tab', { name: 'Advanced' }).click();
   await expect(dialog).toContainText('Raw global settings (no secrets)');
   await expect(dialog).toContainText('2026-03-01T00:00:00.000Z');
-  await expect(dialog).toContainText('Database diagnostics');
-  await expect(dialog).toContainText('WAL / SHM');
+  await expect(dialog).toContainText('Data format version');
 
-  await dialog.getByRole('button', { name: 'Close settings' }).click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toBeHidden();
 });

@@ -2,22 +2,27 @@ import type {
   GlobalSettings,
   GlobalSettingsPatch,
   Locale,
+  Profile,
   ReviewState,
   ThemePreference,
 } from '../../contracts.js';
 
 export interface SettingsSectionProps {
   state: ReviewState;
-  settings: GlobalSettings;
+  profiles: Profile[];
+  profileId: string;
+  onProfileChange: (id: string) => void;
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
   theme: ThemePreference;
+  setTheme: (theme: ThemePreference) => void;
+  settings: GlobalSettings;
   updateSettings: (patch: GlobalSettingsPatch) => Promise<GlobalSettings>;
-  onLocaleChange: (locale: Locale) => void;
-  onThemeChange: (theme: ThemePreference) => void;
   onTimezoneChange: (timezone: string) => Promise<void>;
-  onChanged: () => Promise<void>;
-  onPurged: () => Promise<void>;
-  onOpenManualImport: () => void;
   onClose: () => void;
+  onChanged: (extra?: string[]) => Promise<void>;
+  onPurged: () => Promise<void>;
   onError: (message: string) => void;
   onToast: (message: string) => void;
+  onNavigateSection?: (sectionId: string) => void;
 }

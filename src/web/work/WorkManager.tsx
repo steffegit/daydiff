@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { WORK_ROLES, type ReviewState, type WorkMode } from '../../contracts.js';
 import { api } from '../api.js';
+import { Badge } from '../components/ui/badge.js';
+import { Button } from '../components/ui/button.js';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog.js';
+import { Input } from '../components/ui/input.js';
+import { Label } from '../components/ui/label.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select.js';
 import { useI18n, type TranslationKey } from '../i18n.js';
 
 interface Props {
@@ -13,10 +20,9 @@ interface Props {
 
 const WORK_MODES: WorkMode[] = ['company_employee', 'outsourcing', 'personal'];
 
-export function WorkManager({ state, onClose, onChanged, onError, onToast }: Props) {
+export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<Props, 'onClose'>) {
   const { t } = useI18n();
   const profileId = state.profile.id;
-  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [clientForm, setClientForm] = useState({ name: '', code: '', color: '#6e8fff' });
   const [projectForm, setProjectForm] = useState({
@@ -24,12 +30,7 @@ export function WorkManager({ state, onClose, onChanged, onError, onToast }: Pro
   });
   const [workMode, setWorkMode] = useState<WorkMode>(state.profile.workMode);
 
-  useEffect(() => {
-    dialogRef.current?.focus();
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useEffect(() => { setWorkMode(state.profile.workMode); }, [state.profile.workMode]);
 
   const run = async (action: () => Promise<void>, success: string): Promise<void> => {
     setBusy(true);
@@ -86,99 +87,148 @@ export function WorkManager({ state, onClose, onChanged, onError, onToast }: Pro
   const roleOptions = [...new Set<string>([...WORK_ROLES, ...state.projects.map((project) => project.role).filter((role): role is string => Boolean(role))])];
 
   return (
-    <div className="modal-backdrop work-manager-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="modal work-manager" role="dialog" aria-modal="true" aria-labelledby="work-manager-title" tabIndex={-1} ref={dialogRef}>
-        <header className="modal-head">
-          <div>
-            <p className="step-label modal-eyebrow">{t('work.workMode')}</p>
-            <h2 id="work-manager-title">{t('work.managerTitle')}</h2>
-          </div>
-          <button type="button" className="text-button" onClick={onClose}>{t('common.close')}</button>
-        </header>
-        <div className="work-manager-body">
-          <p className="micro-copy">{t('work.managerNote')}</p>
-          <label className="work-mode-field">{t('work.workMode')}
-            <select value={workMode} disabled={busy} onChange={(event) => { void updateWorkMode(event.target.value as WorkMode); }}>
+    <div className="space-y-5">
+      <section className="rounded-xl border border-border bg-background/40 p-4 sm:p-5">
+        <div className="grid max-w-sm gap-2">
+          <Label htmlFor="work-mode-select">{t('work.workMode')}</Label>
+          <Select value={workMode} onValueChange={(value) => { void updateWorkMode(value as WorkMode); }} disabled={busy}>
+            <SelectTrigger id="work-mode-select" aria-label={t('work.workMode')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
               {WORK_MODES.map((mode) => (
-                <option key={mode} value={mode}>{t(`onboarding.workMode.${mode}` as TranslationKey)}</option>
+                <SelectItem key={mode} value={mode}>{t(`onboarding.workMode.${mode}` as TranslationKey)}</SelectItem>
               ))}
-            </select>
-          </label>
-
-          <section className="work-manager-section">
-            <h3>{t('work.clients')}</h3>
-            {state.clients.length === 0 && <p className="micro-copy">{t('work.noClients')}</p>}
-            <ul className="work-entity-list">
-              {state.clients.map((client) => (
-                <li key={client.id}>
-                  <span className="work-entity-dot" style={{ background: client.color ?? 'var(--text-faint)' }} aria-hidden="true" />
-                  <strong>{client.name}</strong>
-                  {client.code && <span className="work-entity-code">{client.code}</span>}
-                  <span className="work-entity-meta">{state.projects.filter((project) => project.clientId === client.id).length} {t('work.projects')}</span>
-                  <button type="button" className="text-button" disabled={busy} onClick={() => { void removeClient(client.id); }}>{t('work.delete')}</button>
-                </li>
-              ))}
-            </ul>
-            <form className="work-inline-form" onSubmit={(event) => { event.preventDefault(); void addClient(); }}>
-              <label>{t('work.clientName')}
-                <input required value={clientForm.name} onChange={(event) => setClientForm({ ...clientForm, name: event.target.value })} />
-              </label>
-              <label>{t('work.clientCode')}
-                <input value={clientForm.code} onChange={(event) => setClientForm({ ...clientForm, code: event.target.value })} />
-              </label>
-              <label className="work-color-field">{t('work.color')}
-                <input type="color" value={clientForm.color} onChange={(event) => setClientForm({ ...clientForm, color: event.target.value })} />
-              </label>
-              <button type="submit" className="secondary-button" disabled={busy}>{t('work.addClient')}</button>
-            </form>
-          </section>
-
-          <section className="work-manager-section">
-            <h3>{t('work.projects')}</h3>
-            {state.projects.length === 0 && <p className="micro-copy">{t('work.noProjects')}</p>}
-            <ul className="work-entity-list">
-              {state.projects.map((project) => {
-                const owner = state.clients.find((client) => client.id === project.clientId);
-                return (
-                  <li key={project.id}>
-                    <span className="work-entity-dot" style={{ background: project.color ?? 'var(--text-faint)' }} aria-hidden="true" />
-                    <strong>{project.name}</strong>
-                    {project.code && <span className="work-entity-code">{project.code}</span>}
-                    {owner && <span className="work-entity-meta">{owner.name}</span>}
-                    <select aria-label={t('work.role')} value={project.role ?? ''} disabled={busy}
-                      onChange={(event) => { void updateRole(project.id, event.target.value); }}>
-                      <option value="">{t('work.noRole')}</option>
-                      {roleOptions.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
-                    </select>
-                    <button type="button" className="text-button" disabled={busy} onClick={() => { void removeProject(project.id); }}>{t('work.delete')}</button>
-                  </li>
-                );
-              })}
-            </ul>
-            <form className="work-inline-form" onSubmit={(event) => { event.preventDefault(); void addProject(); }}>
-              <label>{t('work.projectName')}
-                <input required value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} />
-              </label>
-              <label>{t('work.clientOptional')}
-                <select value={projectForm.clientId} onChange={(event) => setProjectForm({ ...projectForm, clientId: event.target.value })}>
-                  <option value="">{t('work.noClient')}</option>
-                  {state.clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
-                </select>
-              </label>
-              <label>{t('work.role')}
-                <select value={projectForm.role} onChange={(event) => setProjectForm({ ...projectForm, role: event.target.value })}>
-                  <option value="">{t('work.noRole')}</option>
-                  {roleOptions.map((role) => <option key={role} value={role}>{roleLabel(role)}</option>)}
-                </select>
-              </label>
-              <label className="work-color-field">{t('work.color')}
-                <input type="color" value={projectForm.color} onChange={(event) => setProjectForm({ ...projectForm, color: event.target.value })} />
-              </label>
-              <button type="submit" className="secondary-button" disabled={busy}>{t('work.addProject')}</button>
-            </form>
-          </section>
+            </SelectContent>
+          </Select>
         </div>
-      </div>
+      </section>
+
+      <section className="work-manager-section rounded-xl border border-border bg-background/40 p-4 sm:p-5">
+        <h3 className="text-[15px] font-semibold">{t('work.clients')}</h3>
+        {state.clients.length === 0 && <p className="mt-1 text-[13.5px] text-muted-foreground">{t('work.noClients')}</p>}
+        <ul className="mt-3 space-y-2">
+          {state.clients.map((client) => (
+            <li key={client.id} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3.5 py-2.5 text-[14px]">
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: client.color ?? 'var(--muted-foreground)' }} aria-hidden="true" />
+              <strong className="font-medium">{client.name}</strong>
+              {client.code && <Badge variant="brand" className="font-mono text-[11.5px]">{client.code}</Badge>}
+              <span className="text-[13px] text-muted-foreground">
+                {state.projects.filter((project) => project.clientId === client.id).length} {t('work.projects')}
+              </span>
+              <Button variant="ghost" size="sm" className="ml-auto text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => { void removeClient(client.id); }}>
+                <Trash2 />
+                {t('work.delete')}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <form className="mt-4 grid gap-3 sm:grid-cols-[1.2fr_0.8fr_auto_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void addClient(); }}>
+          <div className="grid gap-2">
+            <Label htmlFor="work-client-name">{t('work.clientName')}</Label>
+            <Input id="work-client-name" required value={clientForm.name} onChange={(event) => setClientForm({ ...clientForm, name: event.target.value })} />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="work-client-code">{t('work.clientCode')}</Label>
+            <Input id="work-client-code" value={clientForm.code} onChange={(event) => setClientForm({ ...clientForm, code: event.target.value })} />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="work-client-color">{t('work.color')}</Label>
+            <input id="work-client-color" type="color" className="h-10 w-12 cursor-pointer rounded-lg border border-input bg-background p-1" value={clientForm.color} onChange={(event) => setClientForm({ ...clientForm, color: event.target.value })} />
+          </div>
+          <Button type="submit" variant="secondary" disabled={busy}>
+            <Plus />
+            {t('work.addClient')}
+          </Button>
+        </form>
+      </section>
+
+      <section className="work-manager-section rounded-xl border border-border bg-background/40 p-4 sm:p-5">
+        <h3 className="text-[15px] font-semibold">{t('work.projects')}</h3>
+        {state.projects.length === 0 && <p className="mt-1 text-[13.5px] text-muted-foreground">{t('work.noProjects')}</p>}
+        <ul className="mt-3 space-y-2">
+          {state.projects.map((project) => {
+            const owner = state.clients.find((client) => client.id === project.clientId);
+            return (
+              <li key={project.id} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3.5 py-2.5 text-[14px]">
+                <span className="size-2.5 shrink-0 rounded-full" style={{ background: project.color ?? 'var(--muted-foreground)' }} aria-hidden="true" />
+                <strong className="font-medium">{project.name}</strong>
+                {project.code && <Badge variant="brand" className="font-mono text-[11.5px]">{project.code}</Badge>}
+                {owner && <span className="text-[13px] text-muted-foreground">{owner.name}</span>}
+                <div className="ml-auto flex items-center gap-2">
+                  <Select value={project.role ?? '__none__'} onValueChange={(value) => { void updateRole(project.id, value === '__none__' ? '' : value); }} disabled={busy}>
+                    <SelectTrigger aria-label={t('work.role')} className="h-8 w-[140px] text-[13px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">{t('work.noRole')}</SelectItem>
+                      {roleOptions.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Button variant="ghost" size="iconSm" className="text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label={`${t('work.delete')} ${project.name}`} disabled={busy} onClick={() => { void removeProject(project.id); }}>
+                    <Trash2 />
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <form className="mt-4 grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_auto_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void addProject(); }}>
+          <div className="grid gap-2">
+            <Label htmlFor="work-project-name">{t('work.projectName')}</Label>
+            <Input id="work-project-name" required value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="work-project-client">{t('work.clientOptional')}</Label>
+            <Select value={projectForm.clientId || '__none__'} onValueChange={(value) => setProjectForm({ ...projectForm, clientId: value === '__none__' ? '' : value })}>
+              <SelectTrigger id="work-project-client" aria-label={t('work.clientOptional')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">{t('work.noClient')}</SelectItem>
+                {state.clients.map((client) => <SelectItem key={client.id} value={client.id}>{client.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="work-project-role">{t('work.role')}</Label>
+            <Select value={projectForm.role || '__none__'} onValueChange={(value) => setProjectForm({ ...projectForm, role: value === '__none__' ? '' : value })}>
+              <SelectTrigger id="work-project-role" aria-label={t('work.role')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">{t('work.noRole')}</SelectItem>
+                {roleOptions.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="work-project-color">{t('work.color')}</Label>
+            <input id="work-project-color" type="color" className="h-10 w-12 cursor-pointer rounded-lg border border-input bg-background p-1" value={projectForm.color} onChange={(event) => setProjectForm({ ...projectForm, color: event.target.value })} />
+          </div>
+          <Button type="submit" variant="secondary" disabled={busy}>
+            <Plus />
+            {t('work.addProject')}
+          </Button>
+        </form>
+      </section>
     </div>
+  );
+}
+
+export function WorkManager({ state, onClose, onChanged, onError, onToast }: Props) {
+  const { t } = useI18n();
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="w-[min(860px,calc(100vw-1.5rem))]" closeLabel={t('common.close')}>
+        <div className="border-b border-border px-5 py-5 pr-14 sm:px-6">
+          <DialogTitle>{t('work.managerTitle')}</DialogTitle>
+          <DialogDescription className="mt-1">{t('work.managerNote')}</DialogDescription>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+          <WorkManagerContent state={state} onChanged={onChanged} onError={onError} onToast={onToast} />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
