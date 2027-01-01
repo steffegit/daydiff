@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { DaydiffService } from '../app/service.js';
 import { DEMO_NOW, demoFixturesRoot, seedDemo } from '../demo/seed.js';
 import type { Audience, JiraDeliveryState, Locale, OutputFormat, ProfileKind, SourceType } from '../contracts.js';
@@ -9,9 +9,11 @@ import { JiraApiError } from '../integrations/jira-client.js';
 import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
 import { createDaydiffMcpServer } from '../mcp/server.js';
 import { startMcpHttpServer } from '../mcp/http.js';
+import { buildMcpHostConfig, MCP_HOSTS, normalizeMcpHost } from '../mcp/config.js';
+import { resolveDatabasePath } from '../db/paths.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 
-const BOOLEAN_FLAGS = new Set(['json', 'no-serve', 'open', 'consent', 'no-consent', 'hidden', 'draft', 'excel', 'yesterday', 'help', 'unattended', 'no-diacritics', 'confirm', 'vacuum']);
+const BOOLEAN_FLAGS = new Set(['json', 'no-serve', 'open', 'consent', 'no-consent', 'hidden', 'draft', 'excel', 'yesterday', 'help', 'unattended', 'no-diacritics', 'confirm', 'vacuum', 'built', 'write', 'force']);
 
 interface Parsed { command: string; flags: Record<string, string | boolean | string[]>; positionals: string[] }
 
@@ -108,11 +110,14 @@ Commands:
   storage [--profile ID] [--json]           Show SQLite/WAL file sizes, table rows/bytes and per-profile counts
   compact [--vacuum]                        Optimize planner stats, checkpoint/truncate WAL; --vacuum reclaims free pages
 
-MCP (agents):
-  mcp [--profile ID] [--db PATH]            Start the Daydiff MCP server over stdio (local agent host)
+MCP (agents, local-first):
+  mcp [--profile ID] [--db PATH]            Start local stdio MCP (no token; auto-selects the only profile)
+  mcp config [--host HOST] [--built] [--out FILE] [--write] [--force]
+                                            Print or write host MCP config (generic, claude-code, claude-desktop,
+                                            codex, opencode, t3-code); no DB path, token or env exports
   mcp-http [--profile ID] [--port 3333] [--token TOKEN] [--allowed-host HOST] [--allow-non-loopback]
-                                            Start token-protected Streamable HTTP MCP on loopback
-                                            (use an HTTPS tunnel/reverse proxy for remote agents)
+                                            Start Streamable HTTP MCP on loopback; token is auto-generated and
+                                            printed if omitted (use an HTTPS tunnel/reverse proxy for remote agents)
 
 Jira Cloud REST v3 (credentials come from JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN; never stored):
   jira verify --profile ID                  Verify site, identity, time tracking, permissions, timezone
@@ -131,7 +136,11 @@ Jira Cloud REST v3 (credentials come from JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TO
   jira correction --profile ID --id ID      Prepare a DRAFT update for a SUBMITTED delivery
 
 Source types: text, activity-csv, calendar-csv, claude-code, codex, git, issue-catalog, policy
-Global: --db PATH (default .daydiff/daydiff.sqlite; demo uses .daydiff/demo.sqlite), --help
+Default database: ~/.daydiff/daydiff.sqlite (one per computer, owner-only; used by CLI, desktop and MCP).
+Explicit overrides: --db PATH or DAYDIFF_DB. The demo stays isolated at .daydiff/demo.sqlite.
+If ~/.daydiff/daydiff.sqlite does not exist yet and .daydiff/daydiff.sqlite exists in the current
+directory, Daydiff safely migrates it into the canonical path (the original file is preserved).
+Global: --db PATH, --help
 
 Error codes (stderr): E_USAGE, E_CONSENT, E_PATH, E_PROFILE_NOT_FOUND, E_SELECTION_NOT_FOUND,
 E_SELECTION_STALE, E_CROSS_PROFILE, E_POLICY, E_VALIDATION, E_NOT_FOUND, E_INTERNAL, and Jira codes
@@ -140,11 +149,99 @@ INVALID_STATE, AUTH_EXPIRED, PERMISSION_DENIED, RATE_LIMITED, TIMEOUT, NETWORK.
 Data is written to stdout as JSON (or the requested report/CSV); diagnostics go to stderr.
 `;
 
+const MCP_HELP = `Daydiff MCP — local agent access to your local Daydiff ledger
+
+Usage:
+  daydiff mcp [--profile ID] [--db PATH]        Start stdio MCP (default for local agent hosts)
+  daydiff mcp config [--host HOST] [--built] [--out FILE] [--write] [--force]
+                                                Print or write host configuration
+  daydiff mcp --help                            Show this help
+  daydiff mcp-http [--profile ID] [--port 3333] [--token TOKEN] [--allowed-host HOST] [--allow-non-loopback]
+                                                Start loopback Streamable HTTP MCP (auto-generates a token)
+
+Local stdio needs NO token, NO database path and NO profile when the database has one profile.
+Daydiff uses one per-computer SQLite database at ~/.daydiff/daydiff.sqlite (override with --db or DAYDIFF_DB).
+The demo remains isolated at .daydiff/demo.sqlite. An existing cwd .daydiff/daydiff.sqlite is safely
+migrated into the canonical path when the canonical database does not exist yet.
+
+Simple host config (generic, Claude Code/Desktop, T3 Code, OpenCode):
+  {"command":"daydiff","args":["mcp"]}
+
+Built CLI path (after npm run build):
+  node /absolute/path/to/daydiff/dist/node/cli/main.js mcp
+
+Profile selection:
+  - One profile: selected automatically; profileId is optional in tool calls.
+  - No profiles: create one with "daydiff init --profile work --timezone Europe/Bucharest"
+    or seed the synthetic demo with "daydiff demo --no-serve".
+  - Multiple profiles: pass profileId in each tool call or start with --profile ID.
+
+Host config helper:
+  daydiff mcp config --host ${MCP_HOSTS.join('|')} [--built] [--out FILE]
+  --built emits the node + dist/node/cli/main.js command; --out writes the file instead of printing.
+  Generated config contains no database path, profile, token or environment exports.
+
+Streamable HTTP (local or authenticated tunnel):
+  daydiff mcp-http --port 3333
+  If no --token/DAYDIFF_MCP_TOKEN is supplied, a strong token is generated automatically and printed
+  to stderr with the endpoint. Keep the endpoint loopback-only or behind an authenticated HTTPS tunnel;
+  never expose the review UI or SQLite file. There is no hosted Daydiff MCP server: everything stays local.
+`;
+
 function databasePath(parsed: Parsed, demo = false): string {
   const explicit = flag(parsed, 'db');
-  if (explicit) return resolve(explicit);
-  if (demo) return resolve(process.env.DAYDIFF_DEMO_DB ?? resolve(process.cwd(), '.daydiff', 'demo.sqlite'));
-  return resolve(process.env.DAYDIFF_DB ?? resolve(process.cwd(), '.daydiff', 'daydiff.sqlite'));
+  if (demo) {
+    if (explicit) return resolve(explicit);
+    return resolve(process.env.DAYDIFF_DEMO_DB ?? resolve(process.cwd(), '.daydiff', 'demo.sqlite'));
+  }
+  const resolved = resolveDatabasePath({ explicit });
+  if (resolved.migratedFrom) {
+    process.stderr.write(`Daydiff: migrated local database from ${resolved.migratedFrom} to ${resolved.path} (legacy file preserved).\n`);
+  } else if (resolved.warning) {
+    process.stderr.write(`Daydiff: ${resolved.warning}\n`);
+  }
+  return resolved.path;
+}
+
+function runMcpConfig(parsed: Parsed): void {
+  let host: ReturnType<typeof normalizeMcpHost>;
+  try { host = normalizeMcpHost(flag(parsed, 'host')); }
+  catch (error) { throw new CliError('E_USAGE', error instanceof Error ? error.message : 'Invalid --host'); }
+  let command: string | undefined;
+  let args: string[] | undefined;
+  if (bool(parsed, 'built')) {
+    const runningEntry = process.argv[1] && process.argv[1].endsWith('.js') ? resolve(process.argv[1]) : null;
+    const built = runningEntry && existsSync(runningEntry)
+      ? runningEntry
+      : resolve(process.cwd(), 'dist', 'node', 'cli', 'main.js');
+    if (!existsSync(built)) throw new CliError('E_USAGE', `Built CLI not found at ${built}. Run "npm run build" first.`);
+    command = 'node';
+    args = [built, 'mcp'];
+  } else if (flag(parsed, 'command')) {
+    command = flag(parsed, 'command');
+    args = ['mcp'];
+  }
+  const config = buildMcpHostConfig({
+    host,
+    ...(command ? { command } : {}),
+    ...(args ? { args } : {}),
+  });
+  const out = flag(parsed, 'out');
+  const write = bool(parsed, 'write');
+  if (out || write) {
+    const target = resolve(out ?? config.fileName);
+    if (existsSync(target) && !bool(parsed, 'force')) {
+      throw new CliError('E_USAGE', `Refusing to overwrite existing ${target}; pass --force to replace it.`);
+    }
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, config.content, 'utf8');
+    print({
+      schemaVersion: '1.0.0', host: config.host, written: target,
+      note: 'Uses the automatic per-computer database and profile selection; no database path, token or environment export is stored.',
+    });
+    return;
+  }
+  process.stdout.write(config.content);
 }
 
 function print(value: unknown): void { process.stdout.write(`${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}\n`); }
@@ -178,8 +275,13 @@ function formatFrom(parsed: Parsed, fallback: OutputFormat): OutputFormat {
 
 async function run(argv: string[]): Promise<void> {
   const parsed = parseArgs(argv);
-  if (bool(parsed, 'help') || !parsed.command || parsed.command === 'help') { process.stdout.write(HELP); return; }
   const command = parsed.command;
+  if (bool(parsed, 'help') && command === 'mcp') { process.stdout.write(MCP_HELP); return; }
+  if (bool(parsed, 'help') || !command || command === 'help') { process.stdout.write(HELP); return; }
+  if (command === 'mcp' && (parsed.positionals[0] === 'config' || parsed.positionals[0] === 'install')) {
+    runMcpConfig(parsed);
+    return;
+  }
 
   if (command === 'demo') {
     const dbPath = databasePath(parsed, true);
@@ -260,6 +362,16 @@ async function run(argv: string[]): Promise<void> {
     if (command === 'mcp') {
       const profileId = flag(parsed, 'profile');
       if (profileId) service.repo.requireProfile(profileId);
+      const profiles = service.repo.listProfiles();
+      if (!profileId) {
+        if (profiles.length === 0) {
+          process.stderr.write('Daydiff MCP: no profiles found yet. Run "daydiff init --profile work --timezone Europe/Bucharest" or "daydiff demo --no-serve", then retry.\n');
+        } else if (profiles.length === 1) {
+          process.stderr.write(`Daydiff MCP: using profile ${profiles[0]!.id} automatically.\n`);
+        } else {
+          process.stderr.write(`Daydiff MCP: ${profiles.length} profiles found (${profiles.map((profile) => profile.id).join(', ')}); pass profileId in tool calls or start with --profile.\n`);
+        }
+      }
       const server = createDaydiffMcpServer({ service, ...(profileId ? { profileId } : {}) });
       const transport = new StdioServerTransport();
       await server.connect(transport);
@@ -277,15 +389,17 @@ async function run(argv: string[]): Promise<void> {
       if (profileId) service.repo.requireProfile(profileId);
       const port = flag(parsed, 'port') ? Number(flag(parsed, 'port')) : 3333;
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError('E_USAGE', 'Invalid --port');
+      const configuredToken = flag(parsed, 'token') ?? process.env.DAYDIFF_MCP_TOKEN;
       const running = await startMcpHttpServer({
         service, port, ...(profileId ? { profileId } : {}),
-        token: flag(parsed, 'token') ?? process.env.DAYDIFF_MCP_TOKEN,
+        ...(configuredToken ? { token: configuredToken } : {}),
         allowedHosts: strings(parsed, 'allowed-host'),
         allowNonLoopback: bool(parsed, 'allow-non-loopback'),
       });
       process.stderr.write(`Daydiff MCP Streamable HTTP endpoint: ${running.url}\n`);
       process.stderr.write(`Authorization: Bearer ${running.token}\n`);
-      process.stderr.write('Use HTTPS (tunnel/reverse proxy) and restrict allowed hosts before exposing to a cloud agent. Press Ctrl+C to stop.\n');
+      if (!configuredToken) process.stderr.write('Token generated automatically for this process; copy it into your client or pass --token / DAYDIFF_MCP_TOKEN to reuse it.\n');
+      process.stderr.write('Everything stays local. Use HTTPS (tunnel/reverse proxy) and restrict allowed hosts before exposing to a cloud agent. Press Ctrl+C to stop.\n');
       await new Promise<void>((resolvePromise) => {
         const shutdown = (): void => { void running.close().finally(resolvePromise); };
         process.once('SIGINT', shutdown);
