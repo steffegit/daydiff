@@ -90,7 +90,7 @@ daydiff compact --db .daydiff/demo.sqlite                 # optimize + checkpoin
 daydiff compact --vacuum --db .daydiff/demo.sqlite        # rewrite DB, reclaim free pages, enable incremental auto-vacuum
 ```
 
-UI: **Sources & policy → Retention & recovery → SQLite storage** shows total/database/WAL/SHM bytes, journal/sync/auto-vacuum state, page/free-page counts, per-profile counts, table row/byte sizes, and buttons for “Optimize & checkpoint WAL” and “Vacuum & reclaim space”.
+UI: **Settings → Retention & storage** shows total/database usage with “Tidy up database” and “Reclaim disk space” actions; **Settings → Advanced & developer** shows total/database/WAL/SHM bytes, journal/sync/auto-vacuum state, page/free-page counts, per-profile counts and table row/byte sizes.
 
 `compact` never changes application data, source files, or exports. Vacuum rewrites the local database file and can take a moment on very large files.
 

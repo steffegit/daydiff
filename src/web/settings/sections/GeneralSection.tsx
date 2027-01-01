@@ -1,16 +1,34 @@
-import { Check, Moon, Sun } from 'lucide-react';
-import type { ProfileKind } from '../../../contracts.js';
+import { Check, Monitor, Moon, Sun } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import type { ProfileKind, ThemePreference } from '../../../contracts.js';
 import { LanguageSelect } from '../../components/ui/language-select.js';
 import { Label } from '../../components/ui/label.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select.js';
 import { cn } from '../../components/ui/utils.js';
 import { useI18n } from '../../i18n.js';
 import { SectionHeader } from '../SectionHeader.js';
+import { timezoneOptions } from '../settingsLogic.js';
 import type { SettingsSectionProps } from '../types.js';
 
-export function GeneralSection({ state, profiles, profileId, onProfileChange, setLocale, theme, setTheme }: SettingsSectionProps) {
+export function GeneralSection({
+  state, profiles, profileId, onProfileChange, setLocale, theme, setTheme, onTimezoneChange, onError,
+}: SettingsSectionProps) {
   const { t } = useI18n();
+  const [timezoneBusy, setTimezoneBusy] = useState(false);
+  const zones = useMemo(() => timezoneOptions(state.profile.timezone), [state.profile.timezone]);
   const kindLabel = (kind: ProfileKind): string => t(kind === 'work' ? 'onboarding.kind.work' : kind === 'client' ? 'onboarding.kind.client' : 'onboarding.kind.personal');
+
+  const changeTimezone = async (next: string): Promise<void> => {
+    if (!next || next === state.profile.timezone) return;
+    setTimezoneBusy(true);
+    try {
+      await onTimezoneChange(next);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : t('settings.saveError'));
+    } finally {
+      setTimezoneBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -25,18 +43,34 @@ export function GeneralSection({ state, profiles, profileId, onProfileChange, se
       </section>
 
       <section className="rounded-xl border border-border bg-background/40 p-5">
+        <h3 className="text-[15px] font-semibold">{t('settings.general.timezone')}</h3>
+        <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('settings.general.timezoneHint')}</p>
+        <div className="mt-3 max-w-sm">
+          <Select value={state.profile.timezone} disabled={timezoneBusy} onValueChange={(value) => { void changeTimezone(value); }}>
+            <SelectTrigger id="settings-timezone" aria-label={t('settings.general.timezone')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {zones.map((zone) => <SelectItem key={zone} value={zone}>{zone}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-border bg-background/40 p-5">
         <h3 className="text-[15px] font-semibold">{t('settings.appearance')}</h3>
         <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('settings.appearanceHint')}</p>
-        <div className="mt-4 grid max-w-md grid-cols-2 gap-3">
-          {(['dark', 'light'] as const).map((mode) => {
+        <div className="mt-4 grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-3">
+          {(['dark', 'light', 'system'] as const).map((mode) => {
             const active = theme === mode;
-            const Icon = mode === 'dark' ? Moon : Sun;
+            const Icon = mode === 'dark' ? Moon : mode === 'light' ? Sun : Monitor;
+            const label = mode === 'dark' ? t('settings.general.theme.dark') : mode === 'light' ? t('settings.general.theme.light') : t('settings.general.theme.system');
             return (
               <button
                 key={mode}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setTheme(mode)}
+                onClick={() => setTheme(mode as ThemePreference)}
                 className={cn(
                   'relative flex items-center gap-3 rounded-xl border p-4 text-left transition-colors',
                   active ? 'border-brand bg-brand-soft' : 'border-border bg-card hover:border-input hover:bg-accent',
@@ -44,11 +78,11 @@ export function GeneralSection({ state, profiles, profileId, onProfileChange, se
               >
                 <span className={cn(
                   'flex size-10 shrink-0 items-center justify-center rounded-lg border',
-                  mode === 'dark' ? 'border-[#2b3040] bg-[#0e1014] text-[#9db4ff]' : 'border-[#e4e7ec] bg-white text-[#2563eb]',
+                  mode === 'dark' ? 'border-[#2b3040] bg-[#0e1014] text-[#9db4ff]' : mode === 'light' ? 'border-[#e4e7ec] bg-white text-[#2563eb]' : 'border-border bg-muted text-muted-foreground',
                 )}>
                   <Icon className="size-5" />
                 </span>
-                <span className="text-[14.5px] font-medium">{t(mode === 'dark' ? 'settings.themeDark' : 'settings.themeLight')}</span>
+                <span className="text-[14.5px] font-medium">{label}</span>
                 {active && (
                   <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand text-white">
                     <Check className="size-3.5" strokeWidth={3} />

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog.js';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.js';
 import { cn } from '../components/ui/utils.js';
@@ -9,10 +9,11 @@ import type { SettingsSectionProps } from './types.js';
 interface Props extends Omit<SettingsSectionProps, 'onClose' | 'onNavigateSection'> {
   open: boolean;
   initialSection?: string;
+  returnFocusTo?: HTMLElement | null;
   onOpenChange: (open: boolean) => void;
 }
 
-export function SettingsDialog({ open, onOpenChange, initialSection, ...context }: Props) {
+export function SettingsDialog({ open, onOpenChange, initialSection, returnFocusTo, ...context }: Props) {
   const { t } = useI18n();
   const sections = getSettingsSections();
   const [section, setSection] = useState(initialSection ?? sections[0]?.id ?? 'general');
@@ -21,9 +22,11 @@ export function SettingsDialog({ open, onOpenChange, initialSection, ...context 
     if (open && initialSection) setSection(initialSection);
   }, [open, initialSection]);
 
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-dialog" closeLabel={t('common.close')}>
+      <DialogContent className="settings-dialog" closeLabel={t('common.close')} onOpenAutoFocus={() => { restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }} onCloseAutoFocus={(event) => { event.preventDefault(); (returnFocusTo ?? restoreFocusRef.current)?.focus(); }}>
         <div className="border-b border-border px-5 py-5 pr-14 sm:px-6">
           <DialogTitle>{t('settings.title')}</DialogTitle>
           <DialogDescription className="mt-1">{t('settings.subtitle')}</DialogDescription>

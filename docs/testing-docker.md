@@ -50,7 +50,7 @@ npm run build
 npx tsx src/cli/main.ts demo --port 4173
 ```
 
-Open the printed UI URL, go to **Sources & policy → Jira delivery**, verify connection, prepare drafts, preflight, approve, submit. Or CLI:
+Open the printed UI URL, go to **Settings → Jira delivery**, verify connection, prepare drafts, preflight, approve, submit. Or CLI:
 
 ```bash
 export DB=.daydiff/demo.sqlite

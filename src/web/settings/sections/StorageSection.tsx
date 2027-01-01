@@ -17,16 +17,29 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function StorageSection({ state, onClose, onChanged, onPurged, onError, onToast }: SettingsSectionProps) {
+export function StorageSection({ state, settings, updateSettings, onClose, onChanged, onPurged, onError, onToast }: SettingsSectionProps) {
   const { t } = useI18n();
   const [storage, setStorage] = useState<StorageStats | null>(null);
   const [busy, setBusy] = useState(false);
-  const [before, setBefore] = useState('2026-01-01T00:00:00.000Z');
+  const [before, setBefore] = useState(settings.retention.cutoff ?? '2026-01-01T00:00:00.000Z');
   const [purgeConfirm, setPurgeConfirm] = useState(false);
 
   useEffect(() => {
     void api<StorageStats>(`/api/storage?profileId=${encodeURIComponent(state.profile.id)}`).then(setStorage).catch(() => undefined);
   }, [state.profile.id]);
+
+  useEffect(() => {
+    if (settings.retention.cutoff) setBefore(settings.retention.cutoff);
+  }, [settings.retention.cutoff]);
+
+  const saveCutoffPreference = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await updateSettings({ retention: { cutoff: before } });
+      onToast(t('settings.retention.preferenceSaved'));
+    } catch (error) { onError(error instanceof Error ? error.message : t('settings.saveError')); }
+    finally { setBusy(false); }
+  };
 
   const compact = async (vacuum: boolean): Promise<void> => {
     setBusy(true);
@@ -105,6 +118,9 @@ export function StorageSection({ state, onClose, onChanged, onPurged, onError, o
             <Label htmlFor="retention-before">{t('modal.retentionLabel')}</Label>
             <Input id="retention-before" value={before} onChange={(event) => setBefore(event.target.value)} />
           </div>
+          <Button variant="secondary" disabled={busy || !before.trim()} onClick={() => { void saveCutoffPreference(); }}>
+            {t('settings.retention.savePreference')}
+          </Button>
           <Button
             variant="secondary"
             disabled={busy}
@@ -112,6 +128,7 @@ export function StorageSection({ state, onClose, onChanged, onPurged, onError, o
               setBusy(true);
               try {
                 const result = await api<{ deleted: number }>('/api/retention/delete-before', { method: 'POST', body: { profileId: state.profile.id, before } });
+                await updateSettings({ retention: { cutoff: before } }).catch(() => undefined);
                 await onChanged(); onToast(t('modal.retentionToast', { count: result.deleted }));
               } catch (error) { onError(error instanceof Error ? error.message : t('modal.retentionError')); }
               finally { setBusy(false); }

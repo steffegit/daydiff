@@ -1,5 +1,11 @@
-import type { Locale, Profile, ReviewState } from '../../contracts.js';
-import type { Theme } from '../theme.js';
+import type {
+  GlobalSettings,
+  GlobalSettingsPatch,
+  Locale,
+  Profile,
+  ReviewState,
+  ThemePreference,
+} from '../../contracts.js';
 
 export interface SettingsSectionProps {
   state: ReviewState;
@@ -8,8 +14,11 @@ export interface SettingsSectionProps {
   onProfileChange: (id: string) => void;
   locale: Locale;
   setLocale: (locale: Locale) => void;
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
+  theme: ThemePreference;
+  setTheme: (theme: ThemePreference) => void;
+  settings: GlobalSettings;
+  updateSettings: (patch: GlobalSettingsPatch) => Promise<GlobalSettings>;
+  onTimezoneChange: (timezone: string) => Promise<void>;
   onClose: () => void;
   onChanged: (extra?: string[]) => Promise<void>;
   onPurged: () => Promise<void>;

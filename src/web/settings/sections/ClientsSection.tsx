@@ -14,8 +14,9 @@ const DAYS: Array<[number, TranslationKey]> = [
   [1, 'day.mon'], [2, 'day.tue'], [3, 'day.wed'], [4, 'day.thu'], [5, 'day.fri'], [6, 'day.sat'], [0, 'day.sun'],
 ];
 
-export function ClientsSection({ state, onChanged, onError, onToast }: SettingsSectionProps) {
+export function ClientsSection({ state, settings, onChanged, onError, onToast }: SettingsSectionProps) {
   const { t } = useI18n();
+  const clientDefaultEntries = Object.entries(settings.clientDefaults);
   const [exclusions, setExclusions] = useState(state.profile.exclusions.join(', '));
   const [busy, setBusy] = useState(false);
 
@@ -75,6 +76,22 @@ export function ClientsSection({ state, onChanged, onError, onToast }: SettingsS
           <span><strong className="font-medium text-secondary-foreground">{t('settings.clients.holidays')}:</strong>{' '}
           {state.profile.holidays.length > 0 ? state.profile.holidays.join(', ') : t('settings.clients.holidaysNone')}</span>
         </p>
+      </section>
+
+      <section className="rounded-xl border border-border bg-background/40 p-5">
+        <SubHeading>{t('settings.clients.defaults')}</SubHeading>
+        {clientDefaultEntries.length === 0
+          ? <p className="mt-2 text-[13.5px] text-muted-foreground">{t('settings.clients.noDefaults')}</p>
+          : (
+            <dl className="mt-3 space-y-2 text-[13.5px]">
+              {clientDefaultEntries.map(([key, value]) => (
+                <div key={key} className="flex flex-wrap items-center gap-2">
+                  <dt className="font-medium text-secondary-foreground">{key}</dt>
+                  <dd className="font-mono text-[12.5px] text-muted-foreground">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
       </section>
 
       <section className="rounded-xl border border-border bg-background/40 p-5">
