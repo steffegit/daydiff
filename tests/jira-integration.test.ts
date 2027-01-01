@@ -95,7 +95,8 @@ describe('Jira delivery journal, approval and submission', () => {
     const proposals = jira.createProposals('work', selectionId);
     expect(proposals.deliveries).toHaveLength(2);
     expect(proposals.warnings.join(' ')).toContain('1800 seconds');
-    const [first, second] = proposals.deliveries;
+    const first = proposals.deliveries.find((item) => item.issueKey === 'APP-42');
+    const second = proposals.deliveries.find((item) => item.issueKey === 'OPS-17');
     expect(first?.state).toBe('DRAFT');
     expect(first?.payload).toMatchObject({ issueKey: 'APP-42', started: '2027-01-08T07:00:00.000Z', timeSpentSeconds: 5400, adjustEstimate: 'leave' });
     expect(first?.payload.comment.type).toBe('doc');
@@ -143,7 +144,7 @@ describe('Jira delivery journal, approval and submission', () => {
       comment: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Existing remote entry' }] }] },
       created: '2027-01-08T10:00:00.000Z', updated: '2027-01-08T10:00:00.000Z',
     });
-    const first = jira.createProposals('work', selectionId).deliveries[0]!;
+    const first = jira.createProposals('work', selectionId).deliveries.find((item) => item.issueKey === 'APP-42')!;
     const preflight = await jira.preflightDelivery('work', first.id);
     expect(preflight.eligible).toBe(false);
     expect(preflight.remoteMatches).toHaveLength(1);
@@ -272,7 +273,7 @@ describe('timeout reconciliation and failure handling', () => {
   it('handles expired access, rate limiting, permission denial and offline state without losing drafts', async () => {
     const { mock, env, jira, selectionId } = await setup();
     await jira.verifyConnection('work');
-    const draft = jira.createProposals('work', selectionId).deliveries[0]!;
+    const draft = jira.createProposals('work', selectionId).deliveries.find((item) => item.issueKey === 'APP-42')!;
     await jira.approveDelivery('work', draft.id);
 
     env.JIRA_API_TOKEN = 'expired-token';
