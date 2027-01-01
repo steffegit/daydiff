@@ -1,0 +1,85 @@
+namespace daydiff_blood
+
+@derive(Copy)
+pub struct Interval {
+    pub start: i64,
+    pub end: i64,
+    pub confirmed: i64,
+    pub rate_cents_per_hour: i64,
+}
+
+pub struct Summary {
+    pub confirmed: i64,
+    pub unique: i64,
+    pub unresolved_overlap: i64,
+    pub cost_cents: i64,
+}
+
+/// Confirmed seconds, union of intervals, unresolved overlap and half-up line costs.
+/// Input must be sorted by start, matching the SQLite time-entry ordering used by Daydiff.
+pub fn summarize(intervals: view [Interval]) -> Summary {
+    let confirmed: i64 = 0
+    let union: i64 = 0
+    let cost: i64 = 0
+    let cursor: i64 = 0
+    let end: i64 = 0
+    let started: bool = false
+    for item in intervals {
+        confirmed += item.confirmed
+        let numerator = item.confirmed * item.rate_cents_per_hour
+        cost += (numerator + 1_800) / 3_600
+        if !started {
+            cursor = item.start
+            end = item.end
+            started = true
+        } else if item.start > end {
+            union += end - cursor
+            cursor = item.start
+            end = item.end
+        } else if item.end > end {
+            end = item.end
+        }
+    }
+    if started {
+        union += end - cursor
+    }
+    let overlap = confirmed - union
+    if overlap < 0 {
+        overlap = 0
+    }
+    Summary { confirmed, unique: union, unresolved_overlap: overlap, cost_cents: cost }
+}
+
+pub fn build_workload(n: u64) -> Vec<Interval> {
+    let intervals = Vec.with_capacity<Interval>(n)
+    for i in 0..n {
+        let index = i.to_i64()
+        let start = index * 30 + ((index * 7) % 60)
+        intervals.push(Interval {
+            start,
+            end: start + 60,
+            confirmed: 3_600,
+            rate_cents_per_hour: 12_000,
+        })
+    }
+    intervals
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n: u64 = 1_000_000
+    let intervals = build_workload(n)
+    let result = summarize(intervals.view_of())
+    std.sys.Stdio.write_out("confirmed=${result.confirmed} unique=${result.unique} overlap=${result.unresolved_overlap} cost=${result.cost_cents}\n")?
+}
+
+test "overlapping hour windows leave twenty minutes unresolved" {
+    let intervals: Vec<Interval> = [
+        Interval { start: 0, end: 3_600, confirmed: 3_600, rate_cents_per_hour: 12_000 },
+        Interval { start: 2_400, end: 6_000, confirmed: 3_600, rate_cents_per_hour: 12_000 },
+    ]
+    let result = summarize(intervals.view_of())
+    assert result.confirmed == 7_200
+    assert result.unique == 6_000
+    assert result.unresolved_overlap == 1_200
+    assert result.cost_cents == 24_000
+}

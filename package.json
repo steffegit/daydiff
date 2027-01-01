@@ -39,7 +39,8 @@
     "package:linux": "node scripts/package-desktop.mjs --linux AppImage deb rpm tar.gz",
     "package:flatpak:prepare": "node scripts/prepare-flatpak.mjs",
     "package:flatpak": "bash scripts/build-flatpak.sh",
-    "package:bsd": "npm run build && node scripts/package-portable.mjs"
+    "package:bsd": "npm run build && node scripts/package-portable.mjs",
+    "benchmark:blood": "node scripts/benchmark-blood.mjs"
   },
   "build": {
     "appId": "com.daydiff.app",
