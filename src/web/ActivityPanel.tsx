@@ -1,6 +1,6 @@
 import { Clock, Info, Pencil, Plus, RotateCcw, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { Activity, ActivityStatus, Billability, Profile, ReviewState, TimeEntry } from '../contracts.js';
+import type { Activity, ActivityStatus, Billability, Client, Profile, Project, ReviewState, TimeEntry } from '../contracts.js';
 import { api } from './api.js';
 import { Badge } from './components/ui/badge.js';
 import { Button } from './components/ui/button.js';
@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { cn } from './components/ui/utils.js';
 import { useI18n } from './i18n.js';
 import { formatDuration, formatLocal, formatLocalTime, zonedTimeToIso } from './time.js';
+import { ActivityContextFields } from './work/ActivityContextFields.js';
 
 const STATUSES: ActivityStatus[] = ['discussed', 'investigated', 'drafted', 'implemented', 'verified', 'delivered', 'blocked', 'unknown'];
 const BILLABILITY: Billability[] = ['UNDECIDED', 'BILLABLE', 'NONBILLABLE'];
@@ -89,8 +90,9 @@ function DayTape({ state, selectedIds }: { state: ReviewState; selectedIds: Set<
 
 type ActivityWithMerge = Activity & { mergeOptions?: Array<{ id: string; title: string; issue: string | null }> };
 
-function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToast }: {
-  activity: ActivityWithMerge; profile: Profile; date: string; busy: boolean; onChanged: (extra?: string[]) => Promise<void>;
+function ActivityCard({ activity, profile, clients, projects, date, busy, onChanged, onError, onToast }: {
+  activity: ActivityWithMerge; profile: Profile; clients: Client[]; projects: Project[]; date: string; busy: boolean;
+  onChanged: (extra?: string[]) => Promise<void>;
   onError: (message: string) => void; onToast: (message: string) => void;
 }) {
   const { t, locale } = useI18n();
@@ -98,6 +100,8 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
   const [timeOpen, setTimeOpen] = useState(false);
   const [draft, setDraft] = useState({
     title: activity.title, status: activity.status, project: activity.project ?? '', client: activity.client ?? '',
+    clientId: activity.clientId ?? null as string | null, projectId: activity.projectId ?? null as string | null,
+    role: activity.role ?? null as string | null,
     issue: activity.issue ?? '', context: activity.context ?? '', blocker: activity.blocker ?? '',
     private: activity.private, excluded: activity.excluded,
   });
@@ -117,6 +121,7 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
   useEffect(() => {
     setDraft({
       title: activity.title, status: activity.status, project: activity.project ?? '', client: activity.client ?? '',
+      clientId: activity.clientId ?? null, projectId: activity.projectId ?? null, role: activity.role ?? null,
       issue: activity.issue ?? '', context: activity.context ?? '', blocker: activity.blocker ?? '',
       private: activity.private, excluded: activity.excluded,
     });
@@ -146,8 +151,9 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
     await api(`/api/activity/${activity.id}`, {
       method: 'PATCH', body: {
         profileId: profile.id, changes: {
-          ...draft, project: draft.project || null, client: draft.client || null, issue: draft.issue || null,
-          context: draft.context || null, blocker: draft.blocker || null,
+          ...draft, project: draft.project || null, client: draft.client || null,
+          clientId: draft.clientId || null, projectId: draft.projectId || null, role: draft.role || null,
+          issue: draft.issue || null, context: draft.context || null, blocker: draft.blocker || null,
         },
       },
     });
@@ -194,6 +200,11 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
   const confirmedTotal = entries.reduce((sum, entry) => sum + (entry.confirmedSeconds ?? 0), 0);
   const proposedTotal = entries.reduce((sum, entry) => sum + (entry.proposedSeconds ?? 0), 0);
   const canSplitMerge = evidenceParts.length > 1 || singleThread;
+  const clientEntity = clients.find((client) => client.id === activity.clientId)
+    ?? clients.find((client) => client.name.toLowerCase() === activity.client?.toLowerCase());
+  const roleLabel = activity.role
+    ? (() => { const key = `work.role.${activity.role}` as 'work.role.other'; const translated = t(key); return translated === key ? activity.role : translated; })()
+    : null;
 
   return (
     <article className="activity-card rounded-xl border border-border bg-card" data-activity-id={activity.id}>
@@ -207,7 +218,14 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
             <div className="activity-badges flex flex-wrap items-center gap-1.5">
               <Badge variant={STATUS_BADGE[activity.status]} className={`status-badge status-${activity.status}`}>{t(`status.${activity.status}` as 'status.drafted')}</Badge>
               {activity.issue ? <Badge variant="brand" className="issue-chip font-mono text-[12px]">{activity.issue}</Badge> : <Badge variant="warning" className="unmatched-chip">{t('activity.noTicket')}</Badge>}
+              {activity.client && (
+                <Badge variant="neutral" className="client-chip gap-1.5" data-client-id={clientEntity?.id ?? ''}>
+                  <i className="size-1.5 rounded-full" style={{ background: clientEntity?.color ?? 'var(--muted-foreground)' }} aria-hidden="true" />
+                  {activity.client}
+                </Badge>
+              )}
               {activity.project && <Badge variant="outline" className="project-chip">{activity.project}</Badge>}
+              {roleLabel && <Badge variant="outline" className="role-chip">{roleLabel}</Badge>}
               {activity.private && <Badge variant="neutral" className="pinned-label">{t('activity.private')}</Badge>}
             </div>
           </div>
@@ -364,14 +382,13 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
               <Label htmlFor={fieldId('issue')}>{t('activity.issue')}</Label>
               <Input id={fieldId('issue')} value={draft.issue} placeholder={t('activity.issuePlaceholder')} onChange={(event) => setDraft({ ...draft, issue: event.target.value })} />
             </div>
-            <div className="grid gap-2">
-              <Label htmlFor={fieldId('project')}>{t('activity.project')}</Label>
-              <Input id={fieldId('project')} value={draft.project} onChange={(event) => setDraft({ ...draft, project: event.target.value })} />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor={fieldId('client')}>{t('activity.client')}</Label>
-              <Input id={fieldId('client')} value={draft.client} onChange={(event) => setDraft({ ...draft, client: event.target.value })} />
-            </div>
+            <ActivityContextFields
+              clients={clients}
+              projects={projects}
+              idPrefix={fieldId('ctx')}
+              value={{ client: draft.client, project: draft.project, clientId: draft.clientId, projectId: draft.projectId, role: draft.role }}
+              onChange={(context) => setDraft({ ...draft, ...context })}
+            />
             <div className="grid gap-2 sm:col-span-2">
               <Label htmlFor={fieldId('context')}>{t('activity.contextField')}</Label>
               <Textarea id={fieldId('context')} rows={2} value={draft.context} onChange={(event) => setDraft({ ...draft, context: event.target.value })} />
@@ -499,13 +516,20 @@ function ActivityCard({ activity, profile, date, busy, onChanged, onError, onToa
   );
 }
 
-function ManualAdd({ profileId, timezone, date, onChanged, onError, onToast }: {
-  profileId: string; timezone: string; date: string; onChanged: (extra?: string[]) => Promise<void>;
+function ManualAdd({ profileId, timezone, date, clients, projects, defaultClientId, defaultProjectId, onChanged, onError, onToast }: {
+  profileId: string; timezone: string; date: string; clients: Client[]; projects: Project[];
+  defaultClientId: string | null; defaultProjectId: string | null;
+  onChanged: (extra?: string[]) => Promise<void>;
   onError: (message: string) => void; onToast: (message: string) => void;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: '', project: '', client: '', issue: '', status: 'discussed' as ActivityStatus, minutes: '', workDate: date });
+  const initialContext = (): { client: string; project: string; clientId: string | null; projectId: string | null; role: string | null } => {
+    const client = clients.find((item) => item.id === defaultClientId) ?? null;
+    const project = projects.find((item) => item.id === defaultProjectId) ?? null;
+    return { client: client?.name ?? '', project: project?.name ?? '', clientId: client?.id ?? null, projectId: project?.id ?? null, role: null };
+  };
+  const [form, setForm] = useState({ title: '', issue: '', status: 'discussed' as ActivityStatus, minutes: '', workDate: date, ...initialContext() });
   const [busy, setBusy] = useState(false);
   useEffect(() => { setForm((current) => ({ ...current, workDate: date })); }, [date]);
   const submit = async (): Promise<void> => {
@@ -516,11 +540,12 @@ function ManualAdd({ profileId, timezone, date, onChanged, onError, onToast }: {
       const created = await api<Activity>('/api/activity', {
         method: 'POST', body: {
           profileId, title: form.title, project: form.project || null, client: form.client || null,
+          clientId: form.clientId || null, projectId: form.projectId || null, role: form.role || null,
           issue: form.issue || null, status: form.status, workDate: form.workDate,
           confirmedSeconds: numeric === null ? null : Math.round(numeric * 60),
         },
       });
-      setForm({ title: '', project: '', client: '', issue: '', status: 'discussed', minutes: '', workDate: form.workDate });
+      setForm({ title: '', issue: '', status: 'discussed', minutes: '', workDate: form.workDate, ...initialContext() });
       setOpen(false);
       await onChanged(created.evidence.map((evidence) => evidence.id));
       onToast(t('activity.manualToast'));
@@ -559,17 +584,16 @@ function ManualAdd({ profileId, timezone, date, onChanged, onError, onToast }: {
             <DatePicker id="manual-date" ariaLabel={t('activity.workDate')} value={form.workDate} onChange={(value) => setForm({ ...form, workDate: value })} timezone={timezone} locale={locale} clearable={false} />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="manual-project">{t('activity.project')}</Label>
-            <Input id="manual-project" value={form.project} onChange={(event) => setForm({ ...form, project: event.target.value })} />
-          </div>
-          <div className="grid gap-2">
             <Label htmlFor="manual-issue">{t('activity.issueOptional')}</Label>
             <Input id="manual-issue" value={form.issue} onChange={(event) => setForm({ ...form, issue: event.target.value })} />
           </div>
-          <div className="grid gap-2">
-            <Label htmlFor="manual-client">{t('activity.clientOptional')}</Label>
-            <Input id="manual-client" value={form.client} onChange={(event) => setForm({ ...form, client: event.target.value })} />
-          </div>
+          <ActivityContextFields
+            clients={clients}
+            projects={projects}
+            idPrefix="manual-ctx"
+            value={{ client: form.client, project: form.project, clientId: form.clientId, projectId: form.projectId, role: form.role }}
+            onChange={(context) => setForm({ ...form, ...context })}
+          />
           <div className="form-actions flex items-end gap-2 sm:col-span-2">
             <Button type="submit" variant="primary" disabled={busy}>{t('activity.addActivity')}</Button>
           </div>
@@ -635,7 +659,8 @@ export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onErr
             </div>
           )}
           {included.map((activity) => (
-            <ActivityCard key={activity.id} activity={{ ...activity, mergeOptions }} profile={state.profile} date={date} busy={busy}
+            <ActivityCard key={activity.id} activity={{ ...activity, mergeOptions }} profile={state.profile}
+              clients={state.clients} projects={state.projects} date={date} busy={busy}
               onChanged={onChanged} onError={onError} onToast={onToast} />
           ))}
         </div>
@@ -667,7 +692,10 @@ export function ActivityPanel({ state, selectedIds, date, busy, onChanged, onErr
           </Card>
         )}
 
-        <ManualAdd profileId={state.profile.id} timezone={state.profile.timezone} date={date} onChanged={onChanged} onError={onError} onToast={onToast} />
+        <ManualAdd profileId={state.profile.id} timezone={state.profile.timezone} date={date}
+          clients={state.clients} projects={state.projects}
+          defaultClientId={state.filters.clientId} defaultProjectId={state.filters.projectId}
+          onChanged={onChanged} onError={onError} onToast={onToast} />
       </div>
     </section>
   );

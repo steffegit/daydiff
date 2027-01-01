@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -12,10 +15,52 @@ import { createDaydiffMcpServer } from '../src/mcp/server.js';
 import { startMockJira, type MockJiraHandle } from '../mock/jira/server.mjs';
 import { cleanupTemp, fixturesRoot, makeService, tempDir, WORK_DATE } from './helpers.js';
 
+const CLI = resolve(process.cwd(), 'src/cli/main.ts');
+const TSX_LOADER = fileURLToPath(import.meta.resolve('tsx'));
+
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+function isolatedEnv(home: string, extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  delete env.DAYDIFF_DB;
+  delete env.DAYDIFF_DESKTOP_DB;
+  delete env.DAYDIFF_DEMO_DB;
+  delete env.DAYDIFF_MCP_TOKEN;
+  env.HOME = home;
+  env.USERPROFILE = home;
+  Object.assign(env, extra);
+  return env;
+}
+
+function runCli(args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, ['--import', TSX_LOADER, CLI, ...args], {
+    cwd: options.cwd ?? process.cwd(),
+    env: options.env ?? process.env,
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+async function connectStdioCli(home: string, cwd: string, args: string[] = ['mcp']): Promise<{ client: Client; transport: StdioClientTransport }> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ['--import', TSX_LOADER, CLI, ...args],
+    cwd,
+    env: isolatedEnv(home),
+    stderr: 'pipe',
+  });
+  const client = new Client({ name: 'stdio-auto-test-client', version: '1.0.0' });
+  await client.connect(transport);
+  cleanups.push(() => client.close());
+  return { client, transport };
+}
 
 async function setupMcp(mockOptions: Parameters<typeof startMockJira>[0] = {}) {
   const mock = await startMockJira(mockOptions);
@@ -174,6 +219,131 @@ describe('Daydiff MCP server tools', () => {
   });
 });
 
+describe('MCP zero-config local setup', () => {
+  it('starts stdio with no --db or --profile using a temp HOME canonical database and auto-selects the only profile', async () => {
+    const home = tempDir('daydiff-mcp-home-');
+    const cwd = tempDir('daydiff-mcp-cwd-');
+    const canonical = join(home, '.daydiff', 'daydiff.sqlite');
+    const seeded = new DaydiffService({ dbPath: canonical, clock: () => DEMO_NOW });
+    seedDemo(seeded, fixturesRoot(), { dbPath: canonical });
+    seeded.close();
+
+    const { client } = await connectStdioCli(home, cwd);
+    const profiles = structured(await client.callTool({ name: 'daydiff_list_profiles', arguments: {} })) as {
+      profiles: Array<{ id: string }>; restrictedToProfile: string | null; autoSelectedProfile: string | null; setupRequired: boolean;
+    };
+    expect(profiles.profiles.map((profile) => profile.id)).toEqual(['work']);
+    expect(profiles.restrictedToProfile).toBeNull();
+    expect(profiles.autoSelectedProfile).toBe('work');
+    expect(profiles.setupRequired).toBe(false);
+
+    const listed = structured(await client.callTool({ name: 'daydiff_list_work', arguments: { date: WORK_DATE } })) as {
+      items: unknown[]; profileId: string; selectionId: string;
+    };
+    expect(listed.profileId).toBe('work');
+    expect(listed.items).toHaveLength(3);
+    expect(listed.selectionId).toMatch(/^sel_/);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toContain('daydiff_generate_report');
+    await client.close();
+  });
+
+  it('returns a helpful setup message when the canonical database has zero profiles', async () => {
+    const home = tempDir('daydiff-mcp-empty-home-');
+    const cwd = tempDir('daydiff-mcp-empty-cwd-');
+    const { client } = await connectStdioCli(home, cwd);
+    const profiles = structured(await client.callTool({ name: 'daydiff_list_profiles', arguments: {} })) as {
+      profiles: unknown[]; setupRequired: boolean; setupGuidance: string;
+    };
+    expect(profiles.profiles).toEqual([]);
+    expect(profiles.setupRequired).toBe(true);
+    expect(profiles.setupGuidance).toMatch(/daydiff init/);
+    const failed = await client.callTool({ name: 'daydiff_list_work', arguments: { date: WORK_DATE } });
+    expect(failed.isError).toBe(true);
+    expect((structured(failed).error as { code: string; message: string }).code).toBe('PROFILE_REQUIRED');
+    expect((structured(failed).error as { message: string }).message).toMatch(/daydiff init/);
+    expect((structured(failed).error as { message: string }).message).toMatch(/daydiff demo/);
+    await client.close();
+  });
+
+  it('requires profileId when multiple profiles exist but accepts it as a tool argument', async () => {
+    const home = tempDir('daydiff-mcp-multi-home-');
+    const cwd = tempDir('daydiff-mcp-multi-cwd-');
+    const canonical = join(home, '.daydiff', 'daydiff.sqlite');
+    const seeded = new DaydiffService({ dbPath: canonical, clock: () => DEMO_NOW });
+    seedDemo(seeded, fixturesRoot(), { dbPath: canonical });
+    seeded.initProfile({ id: 'personal', kind: 'personal', timezone: 'Europe/Bucharest', authorizedRoots: [fixturesRoot()] });
+    seeded.close();
+
+    const { client } = await connectStdioCli(home, cwd);
+    const profiles = structured(await client.callTool({ name: 'daydiff_list_profiles', arguments: {} })) as {
+      profiles: Array<{ id: string }>; restrictedToProfile: string | null; autoSelectedProfile: string | null;
+    };
+    expect(profiles.profiles.map((profile) => profile.id).sort()).toEqual(['personal', 'work']);
+    expect(profiles.restrictedToProfile).toBeNull();
+    expect(profiles.autoSelectedProfile).toBeNull();
+    const ambiguous = await client.callTool({ name: 'daydiff_list_work', arguments: { date: WORK_DATE } });
+    expect(ambiguous.isError).toBe(true);
+    const ambiguousError = structured(ambiguous).error as { code: string; message: string };
+    expect(ambiguousError.code).toBe('PROFILE_REQUIRED');
+    expect(ambiguousError.message).toMatch(/Multiple Daydiff profiles/);
+    expect(ambiguousError.message).toMatch(/profileId/);
+
+    const listed = structured(await client.callTool({ name: 'daydiff_list_work', arguments: { profileId: 'work', date: WORK_DATE } })) as {
+      items: unknown[]; profileId: string;
+    };
+    expect(listed.profileId).toBe('work');
+    expect(listed.items).toHaveLength(3);
+    await client.close();
+  });
+
+  it('prints host configs with the automatic database/profile and no DB path, token, or env exports', () => {
+    const home = tempDir('daydiff-mcp-config-home-');
+    const env = isolatedEnv(home);
+    const forbidden = /--db|--profile|daydiff\.sqlite|Bearer|token|DAYDIFF_|OPENAI_|ANTHROPIC_|Authorization/i;
+
+    const generic = runCli(['mcp', 'config'], { env });
+    expect(generic.status, generic.stderr).toBe(0);
+    expect(JSON.parse(generic.stdout)).toEqual({ mcpServers: { daydiff: { command: 'daydiff', args: ['mcp'] } } });
+    expect(generic.stdout).not.toMatch(forbidden);
+
+    for (const host of ['claude-code', 'claude-desktop', 't3-code']) {
+      const result = runCli(['mcp', 'config', '--host', host], { env });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({ mcpServers: { daydiff: { command: 'daydiff', args: ['mcp'] } } });
+      expect(result.stdout).not.toMatch(forbidden);
+    }
+
+    const codex = runCli(['mcp', 'config', '--host', 'codex'], { env });
+    expect(codex.status, codex.stderr).toBe(0);
+    expect(codex.stdout).toContain('[mcp_servers.daydiff]');
+    expect(codex.stdout).toContain('command = "daydiff"');
+    expect(codex.stdout).toContain('args = ["mcp"]');
+    expect(codex.stdout).not.toMatch(forbidden);
+
+    const opencode = runCli(['mcp', 'config', '--host', 'opencode'], { env });
+    expect(opencode.status, opencode.stderr).toBe(0);
+    expect(JSON.parse(opencode.stdout)).toMatchObject({
+      mcp: { daydiff: { type: 'local', command: ['daydiff', 'mcp'], enabled: true } },
+    });
+    expect(opencode.stdout).not.toMatch(forbidden);
+
+    const out = join(tempDir('daydiff-mcp-config-out-'), 'mcp.json');
+    const written = runCli(['mcp', 'config', '--host', 'generic', '--out', out], { env });
+    expect(written.status, written.stderr).toBe(0);
+    expect(existsSync(out)).toBe(true);
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({ mcpServers: { daydiff: { command: 'daydiff', args: ['mcp'] } } });
+    expect(readFileSync(out, 'utf8')).not.toMatch(forbidden);
+
+    const help = runCli(['mcp', '--help'], { env });
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('~/.daydiff/daydiff.sqlite');
+    expect(help.stdout).toContain('daydiff mcp config');
+    expect(help.stdout).toMatch(/no token/i);
+    expect(help.stdout).toMatch(/no hosted/i);
+  });
+});
+
 describe('MCP transports', () => {
   it('serves Streamable HTTP with bearer auth, Host/Origin checks, and a working MCP client', async () => {
     const mock: MockJiraHandle = await startMockJira();
@@ -206,6 +376,27 @@ describe('MCP transports', () => {
     const listed = structured(await client.callTool({ name: 'daydiff_list_work', arguments: { date: WORK_DATE } })) as { items: unknown[]; selectionId: string };
     expect(listed.items).toHaveLength(3);
     expect(listed.selectionId).toMatch(/^sel_/);
+  });
+
+  it('auto-generates an HTTP bearer token when no token is supplied', async () => {
+    const service = makeService(DEMO_NOW);
+    cleanups.push(() => service.close());
+    seedDemo(service, fixturesRoot(), { dbPath: ':memory:' });
+    const running = await startMcpHttpServer({ service, profileId: 'work', port: 0 });
+    cleanups.push(() => running.close());
+    expect(running.token.length).toBeGreaterThan(20);
+    const noAuth = await fetch(running.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    expect(noAuth.status).toBe(401);
+    const authorized = await fetch(running.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${running.token}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(authorized.status).toBe(200);
   });
 
   it('starts over stdio through the CLI without polluting stdout with diagnostics', async () => {

@@ -2,7 +2,7 @@
 
 ## Local persistence
 
-- SQLite database: default CLI DB `.daydiff/daydiff.sqlite`; demo DB `.daydiff/demo.sqlite`; override with `--db` or `DAYDIFF_DB`/`DAYDIFF_DEMO_DB`.
+- SQLite database: canonical per-computer DB `~/.daydiff/daydiff.sqlite` used by CLI, desktop, and MCP; demo DB `.daydiff/demo.sqlite`; override with `--db` or `DAYDIFF_DB`/`DAYDIFF_DEMO_DB`. If the canonical database does not exist and `.daydiff/daydiff.sqlite` exists in the current directory, Daydiff safely migrates a consistent copy to the canonical path and keeps the original file as a backup; on migration failure it falls back to the legacy file with a warning.
 - WAL mode is enabled with a 5-second busy timeout, foreign keys on, `synchronous=NORMAL` (override with `DAYDIFF_SQLITE_SYNC=FULL`), `PRAGMA optimize` on open/close, WAL auto-checkpoint 1000 pages, 64 MB WAL journal limit, and truncate checkpoint on clean close. Migrations are ordered SQL files tracked in `schema_migrations`.
 - Storage footprint and reclaim: `daydiff storage --profile ID` shows DB/WAL/SHM bytes, table/profile counts, free pages; `daydiff compact [--vacuum]` optimizes, checkpoints/truncates WAL, and optionally rewrites the DB to reclaim free pages and enable incremental auto-vacuum. See [performance-storage.md](performance-storage.md).
 - Reviewed activities, evidence links, original inferred values, time entries, policies, selections, reports, local Jira drafts, deliveries, and review events persist across restarts.

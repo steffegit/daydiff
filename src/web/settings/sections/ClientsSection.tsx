@@ -6,7 +6,8 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { useI18n, type TranslationKey } from '../../i18n.js';
-import { SectionHeader } from '../SectionHeader.js';
+import { WorkManagerContent } from '../../work/WorkManager.js';
+import { SectionHeader, SubHeading } from '../SectionHeader.js';
 import type { SettingsSectionProps } from '../types.js';
 
 const DAYS: Array<[number, TranslationKey]> = [
@@ -35,6 +36,8 @@ export function ClientsSection({ state, onChanged, onError, onToast }: SettingsS
     <div className="space-y-6">
       <SectionHeader title={t('settings.clients.title')} subtitle={t('settings.clients.subtitle')} />
 
+      <WorkManagerContent state={state} onChanged={onChanged} onError={onError} onToast={onToast} />
+
       <div className="grid gap-3 sm:grid-cols-2">
         <section className="rounded-xl border border-border bg-background/40 p-4">
           <div className="flex items-center gap-2 text-[13px] font-medium text-muted-foreground">
@@ -61,18 +64,16 @@ export function ClientsSection({ state, onChanged, onError, onToast }: SettingsS
       </div>
 
       <section className="rounded-xl border border-border bg-background/40 p-5">
-        <div className="flex items-center gap-2 text-[15px] font-semibold">
-          <CalendarDays className="size-4 text-muted-foreground" />
-          {t('settings.clients.workingDays')}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <SubHeading>{t('settings.clients.workingDays')}</SubHeading>
+        <div className="flex flex-wrap gap-1.5">
           {DAYS.map(([value, key]) => (
             <Badge key={value} variant={state.profile.workingDays.includes(value) ? 'brand' : 'neutral'}>{t(key)}</Badge>
           ))}
         </div>
-        <p className="mt-4 text-[13.5px] text-muted-foreground">
-          <strong className="font-medium text-secondary-foreground">{t('settings.clients.holidays')}:</strong>{' '}
-          {state.profile.holidays.length > 0 ? state.profile.holidays.join(', ') : t('settings.clients.holidaysNone')}
+        <p className="mt-4 flex items-center gap-2 text-[13.5px] text-muted-foreground">
+          <CalendarDays className="size-4" />
+          <span><strong className="font-medium text-secondary-foreground">{t('settings.clients.holidays')}:</strong>{' '}
+          {state.profile.holidays.length > 0 ? state.profile.holidays.join(', ') : t('settings.clients.holidaysNone')}</span>
         </p>
       </section>
 

@@ -18,6 +18,7 @@ import { SettingsDialog } from './settings/SettingsDialog.js';
 import type { Theme } from './theme.js';
 import { ThreadPanel } from './ThreadPanel.js';
 import { addCalendarDays, formatDuration } from './time.js';
+import { WorkContextBar } from './work/WorkContextBar.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCALE_KEY = 'daydiff.locale';
@@ -204,6 +205,29 @@ function AppWorkspace() {
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&selectionId=${encodeURIComponent(selected.selectionId)}`);
       applyState(next);
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.refresh')); }
+    finally { setBusy(false); }
+  };
+
+  const changeWorkFilter = async (changes: { clientId: string | null; projectId: string | null }): Promise<void> => {
+    if (!state) return;
+    setBusy(true);
+    try {
+      await api(`/api/profile/${encodeURIComponent(state.profile.id)}`, {
+        method: 'PATCH', body: { activeClientId: changes.clientId, activeProjectId: changes.projectId },
+      });
+      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
+      applyState(next);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('work.error')); }
+    finally { setBusy(false); }
+  };
+
+  const reloadWork = async (): Promise<void> => {
+    if (!state) return;
+    setBusy(true);
+    try {
+      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
+      applyState(next);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('work.error')); }
     finally { setBusy(false); }
   };
 
@@ -441,9 +465,10 @@ function AppWorkspace() {
         )}
 
         <main className={cn('workspace mx-auto w-full max-w-[1120px] flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-16 lg:pt-8', busy && 'is-busy')} aria-busy={busy}>
-          <div className="space-y-5">
+          <div className="space-y-4">
             <FlowSteps active={view === 'output' ? 'output' : activeStep} selectedCount={selectedIds.size} includedCount={includedCount} onStep={goToStep} />
             <DayBar state={state} date={date} busy={busy} onChangeDate={changeDate} onOpenSources={() => openSettings('sources')} />
+            <WorkContextBar state={state} busy={busy} onFilterChange={changeWorkFilter} onChanged={reloadWork} onError={setError} onToast={setToast} />
           </div>
 
           <div className="mt-6">

@@ -40,9 +40,10 @@ export function ThreadPanel({ state, selectedIds, selectedParts, busy, onToggle,
     }
     return map;
   }, [state.activities]);
+  const pinnedByRule = useMemo(() => new Set(state.excludedEvidenceIds ?? []), [state.excludedEvidenceIds]);
   const isPinned = (evidence: Evidence): boolean => {
     const source = sources.get(evidence.sourceId);
-    return Boolean(source?.hidden || source?.enabled === false || excludedEvidence.get(evidence.id));
+    return Boolean(source?.hidden || source?.enabled === false || excludedEvidence.get(evidence.id) || pinnedByRule.has(evidence.id));
   };
   const visible = state.threads.filter((evidence) => {
     const source = sources.get(evidence.sourceId);

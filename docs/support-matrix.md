@@ -7,10 +7,15 @@
 | Storage | Local SQLite via better-sqlite3, versioned migrations, WAL + synchronous=NORMAL, PRAGMA optimize, bounded/truncated WAL, incremental auto-vacuum, owner-only permissions, storage stats + compact/vacuum | `tests/storage-performance.test.ts`, CLI/UI storage tools |
 | Manual entry | Add offline activity + optional confirmed minutes directly in UI or `daydiff add` | Unit/integration test |
 | UTF-8 text/Markdown | One `.md`/`.txt` file, optional frontmatter `date`/`work_date`, heading title | Unit test |
-| Activity CSV | Exact header `external_id,date,title,project,issue,minutes,notes`; row-level quarantine | Unit/CLI tests |
+| Activity CSV | Header `external_id,date,title,project,issue,minutes,notes` plus optional `client`; row-level quarantine | Unit/CLI tests |
 | Calendar CSV | Exact header `external_id,start,end,title,attendance,project`; offset-bearing timestamps; only `attended`/`confirmed`/`yes` propose time | Unit tests |
 | Claude Code history | Local directory of `.jsonl`; message role/content, `sessionId`, timestamps; partial trailing record ignored with warning | Sanitized synthetic fixtures only |
 | Codex history | Local directory of `.jsonl`; `session_meta.payload.id`, `response_item` messages, timestamps; partial trailing record ignored with warning | Sanitized synthetic fixtures only |
+| OpenCode history | Local data directory; read-only `opencode.db` `session_message`/`message` rows or legacy `storage/message` JSON + parts; redacted threads, partial warnings | Sanitized synthetic fixtures only |
+| GitHub Copilot CLI history | `~/.copilot/session-state/**/events.jsonl`; explicit user/assistant message events; redacted threads, partial warnings | Sanitized synthetic fixtures only |
+| Pi history | `~/.pi/agent/sessions/**/*.jsonl`; `session` IDs and `message` entries; redacted threads, partial warnings | Sanitized synthetic fixtures only |
+| Provider registry & settings | 11 providers (Claude Code, Codex, T3 Code, OpenCode, Cursor, Muse, GitHub Copilot CLI, Kiro, Antigravity/Gemini, Grok, Pi); availability-only detection; per-profile persisted preferences/consent; detection-only providers use manual text/CSV import | Unit/API tests; sanitized fixtures |
+| Review exclusions | Persisted project/client/thread/evidence exclusions; never included by default selection, Select all, or reports; hidden/disabled sources remain pinned | Unit/API tests |
 | Git metadata | Optional local repo, read-only `git log` hash/date/subject; commit = `implemented`, never deployment | Test with temporary local repo |
 | Issue catalog CSV | Exact header `key,project,summary,status`; verified vs manually supplied unverified drafts | Demo + tests |
 | Policy register | Versioned JSON v1.0, validated; UI form editor/file load + CLI import | Tests + e2e policy removal |
@@ -33,7 +38,7 @@
 
 - Tempo, hosted/OAuth MCP relay, Jira issue creation/status changes/worklog deletion, multi-account Jira profiles, real Jira Cloud sandbox validation.
 - ICS calendars with recurrence/exceptions; Google/Outlook/Teams/Slack/CRM integrations.
-- Cursor, OpenCode, cloud-only chats, vendor export formats other than the tested JSONL shapes.
+- Cloud-only chats and local formats not listed above (T3 Code, Cursor, Muse, Kiro, Antigravity/Gemini and Grok are detection-only with manual text/CSV import fallback). Live vendor installations were not validated; OpenCode/Copilot/Pi readers were verified against sanitized synthetic fixtures only.
 - Native Electron BSD builds (portable Node-based POSIX/BSD tarball is provided instead); code signing/notarization (builds are intentionally unsigned).
 - Hosted service, shared project register, authenticated finance approval, period locks, accounting export mappings.
 - Encryption at rest, automatic backups, payroll, invoicing, billing, idle monitoring, rankings, keystroke logging, desktop screenshots, automatic accounting entries, silent submissions.

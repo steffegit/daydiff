@@ -1,7 +1,9 @@
-import { ArrowRight, Check, Globe2, Lock, Moon, ShieldCheck, Sparkles, Sun, UserRound } from 'lucide-react';
-import { useState } from 'react';
-import type { ProfileKind } from '../contracts.js';
-import { api } from './api.js';
+import {
+  ArrowRight, Briefcase, Building2, Check, Globe2, Lock, Moon, Plus, ShieldCheck, Sparkles, Sun, Trash2, UserRound,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { WORK_ROLES, type ProviderId, type ProviderStatus, type WorkMode } from '../contracts.js';
+import { api, fetchProviders, setProviderPreferences } from './api.js';
 import { Badge } from './components/ui/badge.js';
 import { Button } from './components/ui/button.js';
 import { Card } from './components/ui/card.js';
@@ -13,8 +15,9 @@ import { LanguageSelect } from './components/ui/language-select.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
 import { Switch } from './components/ui/switch.js';
 import { cn } from './components/ui/utils.js';
-import { LOCALES, useI18n } from './i18n.js';
+import { LOCALES, useI18n, type TranslationKey } from './i18n.js';
 import { LogoMark } from './Icons.js';
+import { ProviderIcon } from './ProviderIcons.js';
 import type { Theme } from './theme.js';
 
 interface Props {
@@ -24,11 +27,23 @@ interface Props {
   setTheme: (theme: Theme) => void;
 }
 
+interface SetupRow {
+  id: number;
+  client: string;
+  project: string;
+  role: string;
+}
+
 const DAYS = [[1, 'day.mon'], [2, 'day.tue'], [3, 'day.wed'], [4, 'day.thu'], [5, 'day.fri'], [6, 'day.sat'], [0, 'day.sun']] as const;
+const WORK_MODES: WorkMode[] = ['company_employee', 'outsourcing', 'personal'];
+
+function kindForMode(mode: WorkMode): 'work' | 'client' | 'personal' {
+  return mode === 'outsourcing' ? 'client' : mode === 'personal' ? 'personal' : 'work';
+}
 
 export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
   const { t, locale, setLocale } = useI18n();
-  const [kind, setKind] = useState<ProfileKind>('work');
+  const [workMode, setWorkMode] = useState<WorkMode>('company_employee');
   const [name, setName] = useState(t('onboarding.defaultName'));
   const [id, setId] = useState('work');
   const [timezone, setTimezone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Bucharest');
@@ -38,22 +53,87 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
   const [root, setRoot] = useState('');
   const [exclusions, setExclusions] = useState('');
   const [noDiacritics, setNoDiacritics] = useState(false);
+  const [rows, setRows] = useState<SetupRow[]>([{ id: 1, client: '', project: '', role: '' }]);
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [selectedProviders, setSelectedProviders] = useState<Set<ProviderId>>(new Set());
 
-  const create = async (): Promise<void> => {
+  useEffect(() => {
+    let cancelled = false;
+    void fetchProviders()
+      .then((result) => { if (!cancelled) setProviders(result.providers); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  const toggleProvider = (providerId: ProviderId): void => {
+    setSelectedProviders((current) => {
+      const next = new Set(current);
+      if (next.has(providerId)) next.delete(providerId); else next.add(providerId);
+      return next;
+    });
+  };
+
+  const chooseMode = (mode: WorkMode): void => {
+    setWorkMode(mode);
+    if (id === 'work' || id === 'client' || id === 'personal') setId(kindForMode(mode));
+    if (mode === 'outsourcing' && rows.length === 0) setRows([{ id: 1, client: '', project: '', role: '' }]);
+  };
+
+  const addRow = (): void => {
+    setRows((current) => [...current, { id: (current.at(-1)?.id ?? 0) + 1, client: '', project: '', role: '' }]);
+  };
+
+  const removeRow = (rowId: number): void => {
+    setRows((current) => current.length <= 1 ? current.map((row) => row.id === rowId ? { ...row, client: '', project: '', role: '' } : row) : current.filter((row) => row.id !== rowId));
+  };
+
+  const updateRow = (rowId: number, changes: Partial<Omit<SetupRow, 'id'>>): void => {
+    setRows((current) => current.map((row) => row.id === rowId ? { ...row, ...changes } : row));
+  };
+
+  const create = async (skipSetup = false): Promise<void> => {
     if (!name.trim() || !id.trim()) { onError(t('error.profileRequired')); return; }
     setBusy(true);
     try {
+      const profileId = id.trim();
       await api('/api/profiles', {
         method: 'POST', body: {
-          id: id.trim(), name: name.trim(), kind, locale, timezone, workingDays,
+          id: profileId, name: name.trim(), kind: kindForMode(workMode), workMode, locale, timezone, workingDays,
           holidays: holidays.split(',').map((value) => value.trim()).filter(Boolean),
           clientBoundary: clientBoundary.trim() || null,
           authorizedRoots: root.trim() ? [root.trim()] : [],
           exclusions: exclusions.split(',').map((value) => value.trim()).filter(Boolean), noDiacritics,
         },
       });
-      await onReady(id.trim());
+      if (!skipSetup) {
+        const clientIds = new Map<string, string>();
+        for (const row of rows) {
+          const clientName = row.client.trim();
+          const projectName = row.project.trim();
+          if (!clientName && !projectName) continue;
+          let clientId: string | null = null;
+          if (clientName) {
+            const key = clientName.toLowerCase();
+            const cached = clientIds.get(key);
+            if (cached) clientId = cached;
+            else {
+              const created = await api<{ id: string }>('/api/clients', { method: 'POST', body: { profileId, name: clientName } });
+              clientId = created.id;
+              clientIds.set(key, created.id);
+            }
+          }
+          if (projectName) {
+            await api('/api/projects', {
+              method: 'POST', body: { profileId, name: projectName, clientId, role: row.role || null },
+            });
+          }
+        }
+      }
+      if (selectedProviders.size > 0) {
+        await setProviderPreferences(profileId, [...selectedProviders].map((providerId) => ({ providerId, enabled: true })));
+      }
+      await onReady(profileId);
     } catch (error) { onError(error instanceof Error ? error.message : t('error.profileCreate')); }
     finally { setBusy(false); }
   };
@@ -65,6 +145,18 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
       await onReady('work', '2027-01-08');
     } catch (error) { onError(error instanceof Error ? error.message : t('error.sample')); }
     finally { setBusy(false); }
+  };
+
+  const roleLabel = (role: string): string => {
+    const key = `work.role.${role}` as TranslationKey;
+    const translated = t(key);
+    return translated === key ? role : translated;
+  };
+
+  const modeIcon = (mode: WorkMode) => {
+    if (mode === 'outsourcing') return <Briefcase className="size-4" />;
+    if (mode === 'personal') return <UserRound className="size-4" />;
+    return <Building2 className="size-4" />;
   };
 
   return (
@@ -168,26 +260,92 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
             <p className="mt-1 text-[14px] leading-relaxed text-muted-foreground">{t('onboarding.createSubtitle')}</p>
           </header>
 
-          <form className="onboarding-form space-y-4" onSubmit={(event) => { event.preventDefault(); void create(); }}>
-            <fieldset className="kind-picker">
-              <legend className="mb-2 text-[13px] font-medium text-muted-foreground">{t('onboarding.profileType')}</legend>
-              <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-muted/50 p-1.5">
-                {(['work', 'client', 'personal'] as ProfileKind[]).map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={cn(
-                      'kind-option rounded-lg px-3 py-2 text-[14px] font-medium transition-colors',
-                      kind === value ? 'is-active bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-                    )}
-                    aria-pressed={kind === value}
-                    onClick={() => setKind(value)}
-                  >
-                    {t(value === 'work' ? 'onboarding.kind.work' : value === 'client' ? 'onboarding.kind.client' : 'onboarding.kind.personal')}
-                  </button>
-                ))}
+          <form className="onboarding-form space-y-5" onSubmit={(event) => { event.preventDefault(); void create(false); }}>
+            <fieldset className="kind-picker work-mode-picker">
+              <legend className="text-[13px] font-medium text-muted-foreground">{t('onboarding.workModeTitle')}</legend>
+              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('onboarding.workModeSubtitle')}</p>
+              <div className="work-mode-cards mt-3 grid gap-2">
+                {WORK_MODES.map((mode) => {
+                  const active = workMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={cn(
+                        'work-mode-card flex items-start gap-3 rounded-xl border p-3 text-left transition-colors',
+                        active ? 'is-active border-brand bg-brand-soft' : 'border-border bg-background/40 hover:border-input hover:bg-accent/50',
+                      )}
+                      aria-pressed={active}
+                      onClick={() => chooseMode(mode)}
+                    >
+                      <span className={cn('mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border', active ? 'border-brand-border bg-card text-brand' : 'border-border bg-card text-muted-foreground')}>
+                        {modeIcon(mode)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <strong className="block text-[14px] font-semibold text-foreground">{t(`onboarding.workMode.${mode}` as TranslationKey)}</strong>
+                        <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted-foreground">{t(`onboarding.workMode.${mode}Body` as TranslationKey)}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </fieldset>
+
+            <section className="work-setup rounded-xl border border-border bg-background/40 p-4" aria-labelledby="work-setup-title">
+              <h3 id="work-setup-title" className="text-[14px] font-semibold">{t('onboarding.workSetupTitle')}</h3>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">{t('onboarding.workSetupSubtitle')}</p>
+              <div className="work-setup-list mt-3 space-y-2.5">
+                {rows.map((row, index) => (
+                  <div key={row.id} className="work-setup-row grid gap-2.5 rounded-lg border border-border bg-card p-3 sm:grid-cols-[1fr_1fr_140px_auto] sm:items-end">
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`setup-client-${row.id}`} className="text-[12px]">{workMode === 'outsourcing' ? t('onboarding.workSetupClient') : t('work.clientOptional')}</Label>
+                      <Input
+                        id={`setup-client-${row.id}`}
+                        value={row.client}
+                        placeholder={t('onboarding.clientPlaceholder')}
+                        onChange={(event) => updateRow(row.id, { client: event.target.value })}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`setup-project-${row.id}`} className="text-[12px]">{t('onboarding.workSetupProject')}</Label>
+                      <Input
+                        id={`setup-project-${row.id}`}
+                        value={row.project}
+                        placeholder={t('onboarding.projectPlaceholder')}
+                        onChange={(event) => updateRow(row.id, { project: event.target.value })}
+                      />
+                    </div>
+                    <div className="grid gap-1.5">
+                      <Label htmlFor={`setup-role-${row.id}`} className="text-[12px]">{t('onboarding.workSetupRole')}</Label>
+                      <Select value={row.role || '__none__'} onValueChange={(value) => updateRow(row.id, { role: value === '__none__' ? '' : value })}>
+                        <SelectTrigger id={`setup-role-${row.id}`} aria-label={t('onboarding.workSetupRole')} className="h-10">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">{t('work.noRole')}</SelectItem>
+                          {WORK_ROLES.map((role) => <SelectItem key={role} value={role}>{roleLabel(role)}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      className="justify-self-end text-muted-foreground hover:text-destructive sm:mb-1"
+                      aria-label={`${t('onboarding.removeRow')} ${index + 1}`}
+                      onClick={() => removeRow(row.id)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <div className="work-setup-actions mt-3 flex flex-wrap items-center gap-2">
+                <Button variant="ghost" size="sm" onClick={addRow}>
+                  <Plus />
+                  {t('onboarding.addProjectRow')}
+                </Button>
+              </div>
+            </section>
 
             <div className="onboarding-grid grid gap-4 sm:grid-cols-2">
               <div className="grid gap-2">
@@ -212,11 +370,50 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid gap-2">
+              <div className="grid gap-2 sm:col-span-2">
                 <Label htmlFor="onboarding-timezone">{t('onboarding.timezone')}</Label>
                 <Input id="onboarding-timezone" value={timezone} onChange={(event) => setTimezone(event.target.value)} />
               </div>
             </div>
+
+            {providers.length > 0 && (
+              <fieldset className="onboarding-providers">
+                <legend className="text-[13px] font-medium text-muted-foreground">{t('onboarding.providersTitle')}</legend>
+                <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('onboarding.providersNote')}</p>
+                <div className="provider-picker-grid mt-3 grid gap-2 sm:grid-cols-2">
+                  {providers.map((provider) => {
+                    const active = selectedProviders.has(provider.id);
+                    return (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        className={cn(
+                          'provider-picker-card flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition-colors',
+                          active ? 'is-active border-brand bg-brand-soft' : 'border-border bg-background/40 hover:border-input hover:bg-accent/50',
+                        )}
+                        aria-pressed={active}
+                        onClick={() => toggleProvider(provider.id)}
+                      >
+                        <span className={`provider-icon flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card provider-icon-${provider.brandIconKey}`}>
+                          <ProviderIcon providerId={provider.brandIconKey} size={18} />
+                        </span>
+                        <span className="provider-picker-copy min-w-0 flex-1">
+                          <strong className="block truncate text-[13.5px] font-medium">{provider.label}</strong>
+                          <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">
+                            {provider.reader.status === 'detection-only' ? t('providers.detectionOnly') : t('providers.localReader')}
+                            {' · '}
+                            {provider.available ? t('providers.available') : t('providers.notFound')}
+                          </span>
+                        </span>
+                        <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-md border', active ? 'border-brand bg-brand text-white' : 'border-input bg-card text-transparent')} aria-hidden="true">
+                          <Check className="size-3.5" strokeWidth={3} />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
 
             <Disclosure title={t('onboarding.defaults')} className="onboarding-advanced bg-background/50">
               <div className="onboarding-advanced-body space-y-4">
@@ -237,7 +434,7 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
                     <Label htmlFor="onboarding-holidays">{t('onboarding.holidays')}</Label>
                     <Input id="onboarding-holidays" placeholder={t('onboarding.holidaysPlaceholder')} value={holidays} onChange={(event) => setHolidays(event.target.value)} />
                   </div>
-                  <div className="grid gap-2">
+                  <div className="grid gap-2 sm:col-span-2">
                     <Label htmlFor="onboarding-exclusions">{t('onboarding.exclusions')}</Label>
                     <Input id="onboarding-exclusions" placeholder={t('onboarding.exclusionsPlaceholder')} value={exclusions} onChange={(event) => setExclusions(event.target.value)} />
                   </div>
@@ -268,6 +465,9 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
               <Button type="submit" variant="primary" size="lg" className="w-full" disabled={busy}>
                 <Check />
                 {t('onboarding.createButton')}
+              </Button>
+              <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={() => { void create(true); }}>
+                {t('onboarding.skipSetup')}
               </Button>
               <span className="micro-copy flex items-start gap-2 text-[13px] leading-relaxed text-muted-foreground">
                 <Globe2 className="mt-0.5 size-4 shrink-0" />

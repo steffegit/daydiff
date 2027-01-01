@@ -14,7 +14,7 @@ import { formatLocal } from '../../time.js';
 import { SectionHeader, SubHeading } from '../SectionHeader.js';
 import type { SettingsSectionProps } from '../types.js';
 
-const IMPORT_TYPES = ['activity-csv', 'calendar-csv', 'text', 'claude-code', 'codex', 'git', 'issue-catalog'];
+const IMPORT_TYPES = ['activity-csv', 'calendar-csv', 'text', 'claude-code', 'codex', 'opencode', 'github-copilot', 'pi', 'git', 'issue-catalog'];
 
 export function SourcesSection({ state, onChanged, onError, onToast }: SettingsSectionProps) {
   const { t, locale } = useI18n();

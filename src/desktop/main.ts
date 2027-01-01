@@ -1,9 +1,10 @@
 import { createRequire } from 'node:module';
 import type { MenuItemConstructorOptions } from 'electron';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { BrowserWindow as BrowserWindowType } from 'electron';
 import { DaydiffService } from '../app/service.js';
 import { startServer, type RunningServer } from '../web/server.js';
+import { resolveDatabasePath } from '../db/paths.js';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron') as typeof import('electron');
@@ -67,9 +68,13 @@ async function createWindow(): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  const dbPath = process.env.DAYDIFF_DESKTOP_DB
-    ? resolve(process.env.DAYDIFF_DESKTOP_DB)
-    : join(app.getPath('userData'), 'daydiff.sqlite');
+  const resolvedDatabase = resolveDatabasePath({ explicit: process.env.DAYDIFF_DESKTOP_DB });
+  if (resolvedDatabase.migratedFrom) {
+    process.stderr.write(`Daydiff: migrated local database from ${resolvedDatabase.migratedFrom} to ${resolvedDatabase.path} (legacy file preserved).\n`);
+  } else if (resolvedDatabase.warning) {
+    process.stderr.write(`Daydiff: ${resolvedDatabase.warning}\n`);
+  }
+  const dbPath = resolvedDatabase.path;
   const appPath = app.getAppPath();
   const webRoot = join(appPath, 'dist', 'web');
   const fixturesRoot = join(appPath, 'fixtures', 'demo');

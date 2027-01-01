@@ -6,7 +6,7 @@ import { useI18n } from '../i18n.js';
 import { getSettingsSections } from './registry.js';
 import type { SettingsSectionProps } from './types.js';
 
-interface Props extends Omit<SettingsSectionProps, 'onClose'> {
+interface Props extends Omit<SettingsSectionProps, 'onClose' | 'onNavigateSection'> {
   open: boolean;
   initialSection?: string;
   onOpenChange: (open: boolean) => void;
@@ -59,7 +59,7 @@ export function SettingsDialog({ open, onOpenChange, initialSection, ...context 
           <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
             {sections.map((item) => (
               <TabsContent key={item.id} value={item.id} className="settings-content mt-0">
-                <item.component {...context} onClose={() => onOpenChange(false)} />
+                <item.component {...context} onClose={() => onOpenChange(false)} onNavigateSection={setSection} />
               </TabsContent>
             ))}
           </div>

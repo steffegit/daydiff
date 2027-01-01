@@ -109,6 +109,16 @@ export function seedDemo(service: DaydiffService, fixturesRoot: string, options:
     for (const activity of activities.filter((item) => item.excluded || item.private)) {
       service.repo.db.prepare('UPDATE activities SET excluded=1,private=1,confidence_reason=? WHERE id=?').run('Pinned exclusion: hidden personal source is never included by select all', activity.id);
     }
+    const northwind = service.repo.ensureClientByName(DEMO_PROFILE_ID, 'Northwind');
+    const internal = service.repo.ensureClientByName(DEMO_PROFILE_ID, 'Internal');
+    const portalProject = service.repo.ensureProjectByName(DEMO_PROFILE_ID, 'Customer Portal', northwind?.id ?? null);
+    const opsProject = service.repo.ensureProjectByName(DEMO_PROFILE_ID, 'Internal Operations', internal?.id ?? null);
+    if (portalProject) service.repo.updateProject(DEMO_PROFILE_ID, portalProject.id, { role: 'fullstack', color: '#6e8fff' });
+    if (opsProject) service.repo.updateProject(DEMO_PROFILE_ID, opsProject.id, { role: 'ops', color: '#d3a15f' });
+    service.repo.db.prepare('UPDATE activities SET client_id=?,project_id=?,role=? WHERE profile_id=? AND project=? AND client=?')
+      .run(northwind?.id ?? null, portalProject?.id ?? null, 'fullstack', DEMO_PROFILE_ID, 'Customer Portal', 'Northwind');
+    service.repo.db.prepare('UPDATE activities SET client_id=?,project_id=?,role=? WHERE profile_id=? AND project=? AND client=?')
+      .run(internal?.id ?? null, opsProject?.id ?? null, 'ops', DEMO_PROFILE_ID, 'Internal Operations', 'Internal');
     service.repo.updateProfile(DEMO_PROFILE_ID, { checkpoint: null });
     void profile; void stamp;
   }

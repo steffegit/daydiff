@@ -15,4 +15,5 @@ export interface SettingsSectionProps {
   onPurged: () => Promise<void>;
   onError: (message: string) => void;
   onToast: (message: string) => void;
+  onNavigateSection?: (sectionId: string) => void;
 }

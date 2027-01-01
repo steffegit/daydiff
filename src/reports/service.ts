@@ -6,6 +6,8 @@ import {
 import type { Repository } from '../index/repository.js';
 import { issueExists } from '../issues/catalog.js';
 import { listAllocationsDetailed, syncAllocations, currencyTotals } from '../allocation/service.js';
+import { activityExcludedByRules, evidenceExcludedByRules } from '../providers/exclusions.js';
+import { providerIdForSourceType } from '../providers/registry.js';
 import { digest } from '../util/id.js';
 import { stringifyCsv } from '../util/csv.js';
 import { localDate } from '../util/time.js';
@@ -81,12 +83,22 @@ function windowLabel(window: { start: string; end: string }, profile: Profile): 
 
 export function selectionActivities(repo: Repository, profile: Profile, selection: Selection): Activity[] {
   const evidenceIds = new Set(selection.evidenceIds);
+  const exclusions = repo.listReviewExclusions(profile.id);
+  const sources = new Map(repo.listSources(profile.id).map((source) => [source.id, source]));
+  const evidenceAllowed = (activity: Activity, evidence: Evidence): boolean => {
+    if (!evidenceIds.has(evidence.id)) return false;
+    const source = sources.get(evidence.sourceId);
+    if (source && (source.hidden || !source.enabled)) return false;
+    const providerId = source ? providerIdForSourceType(source.type) : null;
+    return !evidenceExcludedByRules(evidence, activity, exclusions, providerId);
+  };
   const activities = repo.listActivities(profile.id).filter((activity) =>
-    !activity.excluded && !activity.private && activity.evidence.some((evidence) => evidenceIds.has(evidence.id)));
+    !activity.excluded && !activity.private && !activityExcludedByRules(activity, exclusions)
+    && activity.evidence.some((evidence) => evidenceAllowed(activity, evidence)));
   return activities.map((activity) => ({
     ...activity,
     evidence: activity.evidence
-      .filter((evidence) => evidenceIds.has(evidence.id))
+      .filter((evidence) => evidenceAllowed(activity, evidence))
       .map((evidence): Evidence => {
         const allowed = selection.evidenceParts[evidence.id];
         if (!allowed || !evidence.metadata.parts) return evidence;
@@ -193,18 +205,24 @@ function handoverMarkdown(profile: Profile, activities: Activity[], locale: Loca
   return `${lines.join('\n').trim()}\n`;
 }
 
-function clientMarkdown(profile: Profile, activities: Activity[], locale: Locale): { content: string; warnings: string[] } {
+function matchesClientBoundary(activity: Activity, boundaryName: string | null, boundaryClientId: string | null): boolean {
+  if (!boundaryName && !boundaryClientId) return false;
+  if (boundaryClientId && activity.clientId === boundaryClientId) return true;
+  if (boundaryName && activity.client === boundaryName) return true;
+  return false;
+}
+
+function clientMarkdown(profile: Profile, activities: Activity[], locale: Locale, boundaryName: string): { content: string; warnings: string[] } {
   const labels = labelsFor(profile, locale);
   const warnings: string[] = [];
-  if (!profile.clientBoundary) {
+  if (!boundaryName) {
     warnings.push('Client boundary is not configured; no client update was generated.');
     return { content: `# ${labels.client}\n\n${labels.noWork}\n`, warnings };
   }
-  const safe = activities.filter((activity) => activity.client === profile.clientBoundary);
-  if (safe.length === 0) return { content: `# ${labels.client} · ${profile.clientBoundary}\n\n${labels.noWork}\n`, warnings };
-  const { next, blockers } = nextSteps(safe, locale, profile.noDiacritics);
-  const lines = [`# ${labels.client} · ${profile.clientBoundary}`, '', `## ${labels.outcomes}`, ''];
-  for (const item of outcomesMarkdown(safe, locale, profile.noDiacritics)) lines.push(`- ${item}`);
+  if (activities.length === 0) return { content: `# ${labels.client} · ${boundaryName}\n\n${labels.noWork}\n`, warnings };
+  const { next, blockers } = nextSteps(activities, locale, profile.noDiacritics);
+  const lines = [`# ${labels.client} · ${boundaryName}`, '', `## ${labels.outcomes}`, ''];
+  for (const item of outcomesMarkdown(activities, locale, profile.noDiacritics)) lines.push(`- ${item}`);
   if (next.length + blockers.length > 0) {
     lines.push('', `## ${labels.next}`, '');
     for (const item of [...next, ...blockers]) lines.push(`- ${item}`);
@@ -228,13 +246,32 @@ function jsonBody(audience: Audience, profile: Profile, selection: Selection, ac
 
 export function generateReport(repo: Repository, profile: Profile, input: {
   selectionId: string; audience: Audience; locale: Locale; format: OutputFormat; excel?: boolean;
+  clientId?: string | null; projectId?: string | null;
 }): ReportResult {
   const selection = repo.requireSelection(input.selectionId, profile.id);
   for (const evidenceId of selection.evidenceIds) {
     const evidence = repo.requireEvidence(evidenceId);
     if (evidence.deleted) throw new Error('Selection contains deleted evidence; select evidence again');
   }
-  const allActivities = selectionActivities(repo, profile, selection);
+  const filterClient = input.clientId ? repo.requireClientForProfile(input.clientId, profile.id) : null;
+  const filterProject = input.projectId ? repo.requireProjectForProfile(input.projectId, profile.id) : null;
+  if (filterClient && filterProject && filterProject.clientId !== null && filterProject.clientId !== filterClient.id) {
+    throw new Error('Project does not belong to client');
+  }
+  const selectionPool = selectionActivities(repo, profile, selection);
+  const allActivities = selectionPool.filter((activity) => {
+    if (filterClient) {
+      const matchClient = activity.clientId === filterClient.id
+        || (!activity.clientId && activity.client && activity.client.trim().toLowerCase() === filterClient.name.trim().toLowerCase());
+      if (!matchClient) return false;
+    }
+    if (filterProject) {
+      const matchProject = activity.projectId === filterProject.id
+        || (!activity.projectId && activity.project && activity.project.trim().toLowerCase() === filterProject.name.trim().toLowerCase());
+      if (!matchProject) return false;
+    }
+    return true;
+  });
   const warnings: string[] = [];
   let content = '';
   let activityRevisions = Object.fromEntries(allActivities.map((activity) => [activity.id, activity.revision]));
@@ -295,14 +332,17 @@ export function generateReport(repo: Repository, profile: Profile, input: {
       });
     }
   } else if (input.audience === 'client') {
-    const result = clientMarkdown(profile, allActivities, input.locale);
+    const boundaryName = filterClient?.name ?? profile.clientBoundary;
+    const boundaryClientId = filterClient?.id ?? (boundaryName ? repo.findClientByName(profile.id, boundaryName)?.id ?? null : null);
+    const safe = allActivities.filter((activity) => matchesClientBoundary(activity, boundaryName, boundaryClientId));
+    const result = clientMarkdown(profile, safe, input.locale, boundaryName ?? '');
     warnings.push(...result.warnings);
-    usedActivities = allActivities.filter((activity) => activity.client === profile.clientBoundary);
+    usedActivities = safe;
     activityRevisions = Object.fromEntries(usedActivities.map((activity) => [activity.id, activity.revision]));
     content = input.format === 'markdown'
       ? result.content
       : input.format === 'json'
-        ? jsonBody('client', profile, selection, usedActivities, input.locale, {})
+        ? jsonBody('client', profile, selection, usedActivities, input.locale, { client: boundaryName ?? null })
         : stringifyCsv(['activity_id', 'title', 'status', 'request'], usedActivities.map((activity) => [
           activity.id, titleOf(activity, input.locale, profile.noDiacritics), activity.status,
           contextOf(activity, input.locale, profile.noDiacritics) ?? blockerOf(activity, input.locale, profile.noDiacritics) ?? '',

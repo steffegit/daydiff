@@ -266,6 +266,19 @@ test('SQLite storage panel reports footprint and runs optimize/vacuum maintenanc
   await dialog.getByRole('button', { name: 'Close' }).click();
 });
 
+test('settings integrates agent providers and clients & projects', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  const dialog = await openSettings(page, 'Providers');
+  await expect(dialog).toContainText('Choose which agent providers');
+  await expect(dialog.locator('.provider-card').first()).toBeVisible();
+  await dialog.getByRole('tab', { name: 'Clients & projects' }).click();
+  await expect(dialog).toContainText('Northwind');
+  await expect(dialog).toContainText('Customer Portal');
+  await expect(dialog.getByRole('combobox', { name: 'How you work' })).toContainText('I work at a company');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+});
+
 test('mobile layout keeps review and output usable without horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(ROUTE);
