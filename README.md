@@ -237,6 +237,7 @@ Single npm package, strict TypeScript, ESM:
 ## Documentation
 
 - [Support matrix](docs/support-matrix.md)
+- [Blood native rewrite branch (staged, benchmark, remaining work)](docs/blood-rewrite.md)
 - [SQLite performance tuning, storage footprint and compaction](docs/performance-storage.md)
 - [Desktop packaging, DMG and cross-platform CI](docs/packaging.md)
 - [MCP server, tools and cloud access](docs/mcp.md)

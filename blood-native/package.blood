@@ -1,0 +1,7 @@
+/// Native Blood kernel for Daydiff's time-union and allocation-cost hot paths.
+/// This is the first staged module of the Blood rewrite; it is not yet the full application.
+Package {
+    name: "daydiff_blood"
+    src: "src"
+    entry: "daydiff_blood.main"
+}
