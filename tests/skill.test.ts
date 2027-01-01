@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 describe('portable Agent Skill', () => {
-  const skill = readFileSync(resolve(process.cwd(), 'skills/daydiff/SKILL.md'), 'utf8');
+  const skill = readFileSync(resolve(process.cwd(), 'skills/daydiff/SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
   it('has valid name and description frontmatter', () => {
     const match = /^---\n([\s\S]*?)\n---\n/.exec(skill);
     expect(match).not.toBeNull();
