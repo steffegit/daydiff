@@ -88,11 +88,24 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(portal.locator('.evidence-chip')).toHaveCount(2);
   await expect(portal.locator('.evidence-chip').first().locator('summary')).toContainText('APP-42');
 
-  // Partial selection of a thread's snippets is available in the picker.
+  // Partial selection of a thread's snippets is available in the conversation popup.
   const firstThread = page.locator('.thread-card').first();
   await firstThread.locator('h3').click();
-  await expect(firstThread.locator('.snippet-row')).toHaveCount(4);
-  await expect(firstThread.locator('.snippet-row').first().getByRole('checkbox')).toBeChecked();
+  const snippetDialog = page.getByRole('dialog');
+  await expect(snippetDialog).toBeVisible();
+  await expect(snippetDialog.getByRole('log', { name: 'Conversation snippets' })).toBeVisible();
+  await expect(snippetDialog.locator('.snippet-row')).toHaveCount(4);
+  const firstSnippet = snippetDialog.locator('.snippet-row').first().getByRole('button');
+  await expect(firstSnippet).toHaveAttribute('aria-pressed', 'true');
+  await expect(snippetDialog).toContainText('4 of 4 snippets included');
+  await firstSnippet.click();
+  await expect(firstSnippet).toHaveAttribute('aria-pressed', 'false');
+  await expect(snippetDialog).toContainText('3 of 4 snippets included');
+  await firstSnippet.click();
+  await expect(firstSnippet).toHaveAttribute('aria-pressed', 'true');
+  await expect(snippetDialog).toContainText('4 of 4 snippets included');
+  await snippetDialog.getByRole('button', { name: 'Close conversation' }).click();
+  await expect(snippetDialog).toBeHidden();
 
   // Edit title and outcome details.
   await portal.getByLabel('Title in outputs', { exact: true }).fill('Drafted customer portal validation rules and field checks');
