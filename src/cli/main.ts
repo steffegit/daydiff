@@ -5,8 +5,9 @@ import { DaydiffService } from '../app/service.js';
 import { DEMO_NOW, demoFixturesRoot, seedDemo } from '../demo/seed.js';
 import type { Audience, JiraDeliveryState, Locale, OutputFormat, ProfileKind, SourceType } from '../contracts.js';
 import { startServer } from '../web/server.js';
-import { JiraApiError } from '../integrations/jira-client.js';
-import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
+import { JiraService } from '../integrations/jira-service.js';
+import { runAgentCli } from '../agent/cli.js';
+import { errorCode } from '../agent/errors.js';
 import { createDaydiffMcpServer } from '../mcp/server.js';
 import { startMcpHttpServer } from '../mcp/http.js';
 import { buildMcpHostConfig, MCP_HOSTS, normalizeMcpHost } from '../mcp/config.js';
@@ -65,18 +66,8 @@ class CliError extends Error {
 
 function mapError(error: unknown): CliError {
   if (error instanceof CliError) return error;
-  if (error instanceof JiraWorkflowError || error instanceof JiraApiError) return new CliError(error.code, error.message);
-  const message = error instanceof Error ? error.message : 'Unknown failure';
-  if (/consent/i.test(message)) return new CliError('E_CONSENT', message);
-  if (/outside the approved|canonical roots|symlink/i.test(message)) return new CliError('E_PATH', message);
-  if (/expired|stale/i.test(message)) return new CliError('E_SELECTION_STALE', message);
-  if (/cross-profile/i.test(message)) return new CliError('E_CROSS_PROFILE', message);
-  if (/Profile not found/i.test(message)) return new CliError('E_PROFILE_NOT_FOUND', message);
-  if (/Selection not found/i.test(message)) return new CliError('E_SELECTION_NOT_FOUND', message);
-  if (/not found|missing|unavailable/i.test(message)) return new CliError('E_NOT_FOUND', message);
-  if (/Policy|schemaVersion|hourlyCostRate|effectiveTo|projects\[|rules\[/i.test(message)) return new CliError('E_POLICY', message);
-  if (/header must|Invalid work date|Invalid timestamp|must be|required/i.test(message)) return new CliError('E_VALIDATION', message);
-  return new CliError('E_INTERNAL', message);
+  const mapped = errorCode(error);
+  return new CliError(mapped.code, mapped.message);
 }
 
 const HELP = `Daydiff Release A — local, reviewable daily updates, timesheets and cost allocation
@@ -110,6 +101,13 @@ Commands:
   storage [--profile ID] [--json]           Show SQLite/WAL file sizes, table rows/bytes and per-profile counts
   compact [--vacuum]                        Optimize planner stats, checkpoint/truncate WAL; --vacuum reclaims free pages
 
+Agents without MCP (same tools as MCP, JSON on stdout):
+  agent                                     Guide for agents: workflow, rules and tool list
+  agent tools [--json]                      List tools; --json adds input schemas
+  agent instructions [--write FILE]         Agent instructions as Markdown; --write adds them to AGENTS.md etc.
+  agent <tool> [--field value] [--input JSON|-] [--profile ID]
+                                            Run one tool, e.g. agent list-work --date 2027-01-08
+
 MCP (agents, local-first):
   mcp [--profile ID] [--db PATH]            Start local stdio MCP (no token; auto-selects the only profile)
   mcp config [--host HOST] [--built] [--out FILE] [--write] [--force]
@@ -119,21 +117,14 @@ MCP (agents, local-first):
                                             Start Streamable HTTP MCP on loopback; token is auto-generated and
                                             printed if omitted (use an HTTPS tunnel/reverse proxy for remote agents)
 
-Jira Cloud REST v3 (credentials come from JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN; never stored):
-  jira verify --profile ID                  Verify site, identity, time tracking, permissions, timezone
-  jira lookup --profile ID --issue KEY      Read-only issue lookup
-  jira worklogs --profile ID --issue KEY    Read-only remote worklog lookup
-  jira drafts --profile ID --selection ID   Prepare local DRAFT worklog deliveries (no send)
-  jira deliveries --profile ID [--state S]  List local delivery journal
-  jira preflight --profile ID --id ID       Check eligibility, issue, permissions and remote matches
-  jira approve --profile ID --id ID         Human approval of one DRAFT (never exposed through MCP)
-  jira submit --profile ID --id ID | --all-approved
-                                            Send only APPROVED entries; timeout -> UNKNOWN, no blind retry
-  jira reconcile --profile ID --id ID [--link-existing]
-                                            Compare remote worklogs; reconcile UNKNOWN without re-posting
-  jira reopen --profile ID --id ID          Reopen a FAILED delivery as DRAFT (fresh approval required)
-  jira discard --profile ID --id ID         Discard a DRAFT/APPROVED/FAILED delivery
-  jira correction --profile ID --id ID      Prepare a DRAFT update for a SUBMITTED delivery
+Jira worklogs (Daydiff never contacts Jira; your agent posts approved worklogs with a Jira MCP server):
+  jira drafts --profile ID --selection ID   Prepare worklog drafts from confirmed time
+  jira deliveries --profile ID [--state S]  List drafts, approved and logged worklogs
+  jira approve --profile ID --id ID         Approve one draft (a human step; never exposed through MCP)
+  jira ready --profile ID                   Show approved worklogs that are ready for the agent to post
+  jira mark-logged --profile ID --id ID [--jira-worklog ID]
+                                            Record that a worklog now exists in Jira
+  jira discard --profile ID --id ID         Discard a draft or approved worklog
 
 Source types: text, activity-csv, calendar-csv, claude-code, codex, git, issue-catalog, policy
 Default database: ~/.daydiff/daydiff.sqlite (one per computer, owner-only; used by CLI, desktop and MCP).
@@ -143,9 +134,8 @@ directory, Daydiff safely migrates it into the canonical path (the original file
 Global: --db PATH, --help
 
 Error codes (stderr): E_USAGE, E_CONSENT, E_PATH, E_PROFILE_NOT_FOUND, E_SELECTION_NOT_FOUND,
-E_SELECTION_STALE, E_CROSS_PROFILE, E_POLICY, E_VALIDATION, E_NOT_FOUND, E_INTERNAL, and Jira codes
-JIRA_NOT_CONFIGURED, JIRA_NOT_VERIFIED, PREFLIGHT_FAILED, APPROVAL_REQUIRED, RECONCILE_REQUIRED,
-INVALID_STATE, AUTH_EXPIRED, PERMISSION_DENIED, RATE_LIMITED, TIMEOUT, NETWORK.
+E_SELECTION_STALE, E_CROSS_PROFILE, E_POLICY, E_VALIDATION, E_NOT_FOUND, E_INTERNAL, and Jira worklog
+codes DRAFT_NOT_READY, APPROVAL_REQUIRED, INVALID_STATE, DELIVERY_NOT_FOUND.
 Data is written to stdout as JSON (or the requested report/CSV); diagnostics go to stderr.
 `;
 
@@ -276,6 +266,15 @@ function formatFrom(parsed: Parsed, fallback: OutputFormat): OutputFormat {
 async function run(argv: string[]): Promise<void> {
   const parsed = parseArgs(argv);
   const command = parsed.command;
+  if (command === 'agent') {
+    const nowOverride = flag(parsed, 'now');
+    process.exitCode = runAgentCli(argv.slice(1), {
+      stdout: (text) => process.stdout.write(text),
+      stderr: (text) => process.stderr.write(text),
+      openService: () => new DaydiffService({ dbPath: databasePath(parsed), clock: nowOverride ? () => new Date(nowOverride).toISOString() : undefined }),
+    });
+    return;
+  }
   if (bool(parsed, 'help') && command === 'mcp') { process.stdout.write(MCP_HELP); return; }
   if (bool(parsed, 'help') || !command || command === 'help') { process.stdout.write(HELP); return; }
   if (command === 'mcp' && (parsed.positionals[0] === 'config' || parsed.positionals[0] === 'install')) {
@@ -412,60 +411,25 @@ async function run(argv: string[]): Promise<void> {
       const profileId = required(parsed, 'profile');
       service.repo.requireProfile(profileId);
       const jira = new JiraService({ repo: service.repo });
-      if (action === 'verify') { print(await jira.verifyConnection(profileId)); return; }
-      if (action === 'lookup') { print({ schemaVersion: '1.0.0', issue: await jira.lookupIssue(profileId, required(parsed, 'issue')) }); return; }
-      if (action === 'worklogs') {
-        const worklogs = await jira.listRemoteWorklogs(profileId, required(parsed, 'issue'));
-        print({ schemaVersion: '1.0.0', issueKey: required(parsed, 'issue'), worklogs });
-        return;
-      }
       if (action === 'drafts') {
         const result = jira.createProposals(profileId, required(parsed, 'selection'), (flag(parsed, 'lang') as Locale | undefined));
-        print({ schemaVersion: '1.0.0', ...result, approvalRequired: true, sent: false });
+        print({ schemaVersion: '1.0.0', ...result, approvalRequired: true });
         return;
       }
       if (action === 'deliveries') {
         const state = flag(parsed, 'state') as JiraDeliveryState | undefined;
-        const allowedStates = ['DRAFT', 'APPROVED', 'SENDING', 'SENDING', 'SUBMITTED', 'UNKNOWN', 'FAILED', 'REJECTED', 'SUPERSEDED'];
+        const allowedStates = ['DRAFT', 'APPROVED', 'SUBMITTED', 'REJECTED', 'SUPERSEDED', 'SENDING', 'UNKNOWN', 'FAILED'];
         if (state && !allowedStates.includes(state)) throw new CliError('E_USAGE', `Invalid delivery state: ${state}`);
         print({ schemaVersion: '1.0.0', profileId, deliveries: jira.listDeliveries(profileId, state) });
         return;
       }
-      if (action === 'preflight') { print({ schemaVersion: '1.0.0', preflight: await jira.preflightDelivery(profileId, required(parsed, 'id')) }); return; }
-      if (action === 'approve') {
-        const delivery = await jira.approveDelivery(profileId, required(parsed, 'id'), 'local-cli-user');
-        print({ schemaVersion: '1.0.0', delivery });
+      if (action === 'approve') { print({ schemaVersion: '1.0.0', delivery: jira.approveDelivery(profileId, required(parsed, 'id'), 'local-cli-user') }); return; }
+      if (action === 'ready') { print(jira.readyWorklogs(profileId)); return; }
+      if (action === 'mark-logged') {
+        print({ schemaVersion: '1.0.0', ...jira.markLogged(profileId, required(parsed, 'id'), { jiraWorklogId: flag(parsed, 'jira-worklog') ?? null, reportedBy: 'local-cli-user' }) });
         return;
       }
-      if (action === 'submit') {
-        if (bool(parsed, 'all-approved')) {
-          const approved = jira.listDeliveries(profileId, 'APPROVED');
-          const results: Array<Record<string, unknown>> = [];
-          for (const item of approved) {
-            try { results.push({ deliveryId: item.id, ...(await jira.submitDelivery(profileId, item.id)) }); }
-            catch (error) {
-              if (error instanceof JiraWorkflowError || error instanceof JiraApiError) results.push({ deliveryId: item.id, outcome: 'BLOCKED', error: { code: error.code, message: error.message } });
-              else throw error;
-            }
-          }
-          print({ schemaVersion: '1.0.0', partialBatch: true, results });
-          return;
-        }
-        const id = required(parsed, 'id');
-        print({ schemaVersion: '1.0.0', ...(await jira.submitDelivery(profileId, id)) });
-        return;
-      }
-      if (action === 'reconcile') {
-        const result = await jira.reconcileDelivery(profileId, required(parsed, 'id'), { linkExisting: bool(parsed, 'link-existing') });
-        print({ schemaVersion: '1.0.0', ...result, posted: false });
-        return;
-      }
-      if (action === 'reopen') { print({ schemaVersion: '1.0.0', delivery: jira.reopenDelivery(profileId, required(parsed, 'id')) }); return; }
       if (action === 'discard') { print({ schemaVersion: '1.0.0', delivery: jira.discardDelivery(profileId, required(parsed, 'id')) }); return; }
-      if (action === 'correction') {
-        print({ schemaVersion: '1.0.0', delivery: jira.createCorrection(profileId, required(parsed, 'id'), (flag(parsed, 'lang') as Locale | undefined)), approvalRequired: true, sent: false });
-        return;
-      }
       throw new CliError('E_USAGE', `Unknown jira action: ${action || '(missing)'}`);
     }
     if (['daily', 'weekly', 'handover', 'client'].includes(command)) {

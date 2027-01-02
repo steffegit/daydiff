@@ -27,7 +27,7 @@ export interface SettingsSectionDef {
  * Modular settings registry. Other workspace modules (for example provider or
  * client integrations) can call `registerSettingsSection` to add a section, or
  * replace a section's component in place. Sections are rendered as vertical
- * Radix tabs inside `SettingsDialog`.
+ * Radix tabs inside `SettingsPage`.
  */
 const sections: SettingsSectionDef[] = [
   { id: 'general', labelKey: 'settings.section.general', icon: Palette, group: 'workspace', component: GeneralSection },

@@ -407,6 +407,24 @@ export interface ReviewState {
   };
 }
 
+/** Per-day overview used by the day list and month calendar. */
+export interface DaySummary {
+  date: string;
+  evidenceCount: number;
+  confirmedSeconds: number;
+  reviewed: boolean;
+  holiday: boolean;
+  workingDay: boolean;
+}
+
+export interface DaySummaryResponse {
+  schemaVersion: typeof SCHEMA_VERSION;
+  profileId: string;
+  /** The server clock's current date in the profile timezone (frozen in the demo). */
+  today: string;
+  days: DaySummary[];
+}
+
 export interface ListResponse {
   schemaVersion: typeof SCHEMA_VERSION;
   profileId: string;
@@ -447,40 +465,26 @@ export interface ReportResult {
   warnings: string[];
 }
 
+/**
+ * Jira worklogs are posted by the user's agent through a Jira MCP server, never by Daydiff itself.
+ * Daydiff keeps the local journal: DRAFT -> APPROVED (by a human) -> SUBMITTED (the agent reported it logged).
+ * SENDING, UNKNOWN and FAILED only appear on deliveries created by older versions that posted directly.
+ */
 export type JiraDeliveryState =
-  | 'DRAFT' | 'APPROVED' | 'SENDING' | 'SUBMITTED' | 'UNKNOWN' | 'FAILED' | 'REJECTED' | 'SUPERSEDED';
+  | 'DRAFT' | 'APPROVED' | 'SUBMITTED' | 'REJECTED' | 'SUPERSEDED' | 'SENDING' | 'UNKNOWN' | 'FAILED';
 
-export interface JiraAccount {
-  profileId: string;
-  siteUrl: string;
-  accountId: string;
-  displayName: string;
-  email: string | null;
-  timeZone: string | null;
-  serverVersion: string | null;
-  timeTrackingEnabled: boolean;
-  permissions: Record<string, boolean>;
-  verifiedAt: string;
-}
-
-export interface JiraDeliveryPayload {
+/** Exactly what the agent passes to its Jira MCP server's add-worklog tool. */
+export interface JiraWorklogPayload {
   issueKey: string;
   started: string;
   timeSpentSeconds: number;
-  comment: {
-    type: 'doc';
-    version: 1;
-    content: Array<{ type: 'paragraph'; content: Array<{ type: 'text'; text: string }> }>;
-  };
-  adjustEstimate: 'leave';
+  timeSpent: string;
+  comment: string;
 }
 
 export interface JiraDelivery {
   id: string;
   profileId: string;
-  deliveryKey: string;
-  destination: string;
-  accountId: string;
   issueKey: string;
   timeEntryId: string;
   activityId: string;
@@ -489,22 +493,16 @@ export interface JiraDelivery {
   startedAt: string | null;
   durationSeconds: number;
   description: string;
-  payloadDigest: string;
-  payload: JiraDeliveryPayload;
-  operation: 'CREATE' | 'UPDATE';
-  parentDeliveryId: string | null;
+  payload: JiraWorklogPayload;
   state: JiraDeliveryState;
   approvalTime: string | null;
   approvedBy: string | null;
-  attempts: number;
   remoteId: string | null;
-  remoteSeconds: number | null;
+  loggedAt: string | null;
   lastErrorCode: string | null;
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
-  submittedAt: string | null;
-  reconciledAt: string | null;
 }
 
 export interface JiraValidationIssue {
@@ -512,26 +510,11 @@ export interface JiraValidationIssue {
   message: string;
 }
 
-export interface JiraPreflight {
-  deliveryId: string;
-  eligible: boolean;
-  issues: JiraValidationIssue[];
-  warnings: string[];
-  remoteMatches: Array<{ id: string; issueKey: string; started: string; timeSpentSeconds: number; authorAccountId: string | null }>;
-  issue?: { key: string; summary: string; projectKey: string; projectName: string; remainingEstimateSeconds: number | null; timeSpentSeconds: number | null };
-  destination?: string;
-  payload?: JiraDeliveryPayload;
-}
-
-export interface JiraConnectionStatus {
+export interface JiraReadyWorklogs {
   schemaVersion: typeof SCHEMA_VERSION;
   profileId: string;
-  environmentConfigured: boolean;
-  baseUrl: string | null;
-  account: JiraAccount | null;
-  verified: boolean;
-  issues: JiraValidationIssue[];
-  warnings: string[];
+  ready: Array<{ deliveryId: string; workDate: string; worklog: JiraWorklogPayload }>;
+  blocked: Array<{ deliveryId: string; issueKey: string; issues: JiraValidationIssue[] }>;
 }
 
 export interface ImportResult {

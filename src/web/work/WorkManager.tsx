@@ -88,7 +88,7 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
 
   return (
     <div className="space-y-5">
-      <section className="rounded-xl border border-border bg-background/40 p-4 sm:p-5">
+      <section className="rounded-lg border border-border bg-card p-4">
         <div className="grid max-w-sm gap-2">
           <Label htmlFor="work-mode-select">{t('work.workMode')}</Label>
           <Select value={workMode} onValueChange={(value) => { void updateWorkMode(value as WorkMode); }} disabled={busy}>
@@ -104,15 +104,15 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
         </div>
       </section>
 
-      <section className="work-manager-section rounded-xl border border-border bg-background/40 p-4 sm:p-5">
-        <h3 className="text-[15px] font-semibold">{t('work.clients')}</h3>
-        {state.clients.length === 0 && <p className="mt-1 text-[13.5px] text-muted-foreground">{t('work.noClients')}</p>}
-        <ul className="mt-3 space-y-2">
+      <section className="work-manager-section overflow-hidden rounded-lg border border-border bg-card">
+        <h3 className="px-4 pt-3 text-[13px] font-semibold">{t('work.clients')}</h3>
+        {state.clients.length === 0 && <p className="mt-1 px-4 text-muted-foreground">{t('work.noClients')}</p>}
+        <ul className="mt-2 divide-y divide-border border-t border-border">
           {state.clients.map((client) => (
-            <li key={client.id} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3.5 py-2.5 text-[14px]">
+            <li key={client.id} className="flex min-h-11 flex-wrap items-center gap-2.5 px-4 py-1.5">
               <span className="size-2.5 shrink-0 rounded-full" style={{ background: client.color ?? 'var(--muted-foreground)' }} aria-hidden="true" />
               <strong className="font-medium">{client.name}</strong>
-              {client.code && <Badge variant="brand" className="font-mono text-[11.5px]">{client.code}</Badge>}
+              {client.code && <Badge variant="neutral" className="font-mono text-[11px]">{client.code}</Badge>}
               <span className="text-[13px] text-muted-foreground">
                 {state.projects.filter((project) => project.clientId === client.id).length} {t('work.projects')}
               </span>
@@ -123,18 +123,18 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
             </li>
           ))}
         </ul>
-        <form className="mt-4 grid gap-3 sm:grid-cols-[1.2fr_0.8fr_auto_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void addClient(); }}>
-          <div className="grid gap-2">
+        <form className="grid gap-3 border-t border-border p-4 sm:grid-cols-[1.2fr_0.8fr_auto_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void addClient(); }}>
+          <div className="grid gap-1.5">
             <Label htmlFor="work-client-name">{t('work.clientName')}</Label>
             <Input id="work-client-name" required value={clientForm.name} onChange={(event) => setClientForm({ ...clientForm, name: event.target.value })} />
           </div>
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="work-client-code">{t('work.clientCode')}</Label>
             <Input id="work-client-code" value={clientForm.code} onChange={(event) => setClientForm({ ...clientForm, code: event.target.value })} />
           </div>
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="work-client-color">{t('work.color')}</Label>
-            <input id="work-client-color" type="color" className="h-10 w-12 cursor-pointer rounded-lg border border-input bg-background p-1" value={clientForm.color} onChange={(event) => setClientForm({ ...clientForm, color: event.target.value })} />
+            <input id="work-client-color" type="color" className="h-8 w-12 cursor-pointer rounded-md border border-input bg-transparent p-1" value={clientForm.color} onChange={(event) => setClientForm({ ...clientForm, color: event.target.value })} />
           </div>
           <Button type="submit" variant="secondary" disabled={busy}>
             <Plus />
@@ -143,17 +143,17 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
         </form>
       </section>
 
-      <section className="work-manager-section rounded-xl border border-border bg-background/40 p-4 sm:p-5">
-        <h3 className="text-[15px] font-semibold">{t('work.projects')}</h3>
-        {state.projects.length === 0 && <p className="mt-1 text-[13.5px] text-muted-foreground">{t('work.noProjects')}</p>}
-        <ul className="mt-3 space-y-2">
+      <section className="work-manager-section overflow-hidden rounded-lg border border-border bg-card">
+        <h3 className="px-4 pt-3 text-[13px] font-semibold">{t('work.projects')}</h3>
+        {state.projects.length === 0 && <p className="mt-1 px-4 text-muted-foreground">{t('work.noProjects')}</p>}
+        <ul className="mt-2 divide-y divide-border border-t border-border">
           {state.projects.map((project) => {
             const owner = state.clients.find((client) => client.id === project.clientId);
             return (
-              <li key={project.id} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card px-3.5 py-2.5 text-[14px]">
+              <li key={project.id} className="flex min-h-11 flex-wrap items-center gap-2.5 px-4 py-1.5">
                 <span className="size-2.5 shrink-0 rounded-full" style={{ background: project.color ?? 'var(--muted-foreground)' }} aria-hidden="true" />
                 <strong className="font-medium">{project.name}</strong>
-                {project.code && <Badge variant="brand" className="font-mono text-[11.5px]">{project.code}</Badge>}
+                {project.code && <Badge variant="neutral" className="font-mono text-[11px]">{project.code}</Badge>}
                 {owner && <span className="text-[13px] text-muted-foreground">{owner.name}</span>}
                 <div className="ml-auto flex items-center gap-2">
                   <Select value={project.role ?? '__none__'} onValueChange={(value) => { void updateRole(project.id, value === '__none__' ? '' : value); }} disabled={busy}>
@@ -173,12 +173,12 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
             );
           })}
         </ul>
-        <form className="mt-4 grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_auto_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void addProject(); }}>
-          <div className="grid gap-2">
+        <form className="grid gap-3 border-t border-border p-4 sm:grid-cols-[1.2fr_1fr_1fr_auto_auto] sm:items-end" onSubmit={(event) => { event.preventDefault(); void addProject(); }}>
+          <div className="grid gap-1.5">
             <Label htmlFor="work-project-name">{t('work.projectName')}</Label>
             <Input id="work-project-name" required value={projectForm.name} onChange={(event) => setProjectForm({ ...projectForm, name: event.target.value })} />
           </div>
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="work-project-client">{t('work.clientOptional')}</Label>
             <Select value={projectForm.clientId || '__none__'} onValueChange={(value) => setProjectForm({ ...projectForm, clientId: value === '__none__' ? '' : value })}>
               <SelectTrigger id="work-project-client" aria-label={t('work.clientOptional')}>
@@ -190,7 +190,7 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
               </SelectContent>
             </Select>
           </div>
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="work-project-role">{t('work.role')}</Label>
             <Select value={projectForm.role || '__none__'} onValueChange={(value) => setProjectForm({ ...projectForm, role: value === '__none__' ? '' : value })}>
               <SelectTrigger id="work-project-role" aria-label={t('work.role')}>
@@ -202,9 +202,9 @@ export function WorkManagerContent({ state, onChanged, onError, onToast }: Omit<
               </SelectContent>
             </Select>
           </div>
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="work-project-color">{t('work.color')}</Label>
-            <input id="work-project-color" type="color" className="h-10 w-12 cursor-pointer rounded-lg border border-input bg-background p-1" value={projectForm.color} onChange={(event) => setProjectForm({ ...projectForm, color: event.target.value })} />
+            <input id="work-project-color" type="color" className="h-8 w-12 cursor-pointer rounded-md border border-input bg-transparent p-1" value={projectForm.color} onChange={(event) => setProjectForm({ ...projectForm, color: event.target.value })} />
           </div>
           <Button type="submit" variant="secondary" disabled={busy}>
             <Plus />
@@ -225,7 +225,7 @@ export function WorkManager({ state, onClose, onChanged, onError, onToast }: Pro
           <DialogTitle>{t('work.managerTitle')}</DialogTitle>
           <DialogDescription className="mt-1">{t('work.managerNote')}</DialogDescription>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <WorkManagerContent state={state} onChanged={onChanged} onError={onError} onToast={onToast} />
         </div>
       </DialogContent>

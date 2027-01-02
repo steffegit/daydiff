@@ -1,5 +1,7 @@
 # Connected pilot (Release B) progress
 
+> **Later change:** the direct Jira Cloud REST delivery, credentials and Docker mock described below were removed. Jira worklogs are now posted by the agent through its own Jira MCP server after approval in Daydiff. See [docs/jira-integration.md](docs/jira-integration.md) and decision 30 in [docs/decisions.md](docs/decisions.md).
+
 Scope selected from `Daydiff.md` §3B and §7, driven by the request for agent-first MCP and Jira integration.
 
 - [x] **MCP core** — official TypeScript SDK server, stdio transport, Streamable HTTP transport with bearer token, loopback/DNS-rebinding defaults, structured JSON tool results, profile restriction.

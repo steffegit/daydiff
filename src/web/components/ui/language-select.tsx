@@ -20,10 +20,10 @@ export function LanguageSelect({ className, triggerClassName, onLocaleChange, te
         <SelectTrigger
           aria-label={t('top.language')}
           data-testid={testId}
-          className={cn('h-10 w-auto min-w-[132px] gap-2 font-medium', triggerClassName)}
+          className={cn('w-auto min-w-[112px] gap-1.5', triggerClassName)}
         >
           <span className="flex min-w-0 items-center gap-2">
-            <Globe className="size-4 shrink-0 text-muted-foreground" />
+            <Globe className="size-3.5 shrink-0 text-muted-foreground" />
             <SelectValue />
           </span>
         </SelectTrigger>

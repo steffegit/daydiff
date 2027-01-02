@@ -9,11 +9,11 @@ Daydiff's settings live in a single dialog (`src/web/settings/SettingsDialog.tsx
 - **Clients & projects** — integrated work-context manager (work mode, clients, projects, roles) plus profile summary and saved client defaults. Also supports a `clientsAndProjects` slot override.
 - **Sources & imports** — source list, local discovery, preview/consent/import.
 - **Policy** — active policy status, JSON file/editor import, remove.
-- **Jira delivery** — connection verification, draft preparation, preflight, approve, submit, reconcile, link, reopen, correction, discard.
+- **Jira** — prepare worklog drafts for the day, approve them, mark them logged or discard them. The agent posts approved worklogs with its own Jira MCP server.
 - **Retention & storage** — friendly disk usage, tidy/reclaim maintenance, retention cutoff preference/apply, rebuild, purge, encryption note.
 - **Advanced & developer** — raw SQLite diagnostics, table/profile counts, persisted global settings JSON, app/schema info, restore appearance defaults.
 
-Technical copy (parser versions, source paths, Jira env vars, raw payloads, SQLite journal/WAL details) lives in collapsed `<details>` blocks or the Advanced section.
+Technical copy (parser versions, source paths, raw payloads, SQLite journal/WAL details) lives in collapsed `<details>` blocks or the Advanced section.
 
 ## Backend API
 

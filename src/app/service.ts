@@ -4,7 +4,7 @@ import {
   SCHEMA_VERSION,
   type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Client, type Evidence,
   type GlobalSettings, type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind, type Project,
-  type ProviderCatalogResponse, type ProviderId, type ProviderImportResult, type ProviderPreview,
+  type DaySummaryResponse, type ProviderCatalogResponse, type ProviderId, type ProviderImportResult, type ProviderPreview,
   type ProviderStatus, type ReportResult, type ReviewExclusion, type ReviewExclusionKind, type ReviewState,
   type Source, type SourceType, type TimeEntry, type TimeSummary, type WorklogDraft, type WorkMode,
 } from '../contracts.js';
@@ -559,6 +559,50 @@ export class DaydiffService {
         unmatchedIssues: unmatched, missingEvidence,
       },
     };
+  }
+
+  /**
+   * Summaries for each local date in [from, to] (inclusive): evidence count, confirmed time of
+   * included activities, and whether a daily update for that date was finalized.
+   */
+  daySummaries(profileId: string, fromDate?: string, toDate?: string): DaySummaryResponse {
+    const profile = this.repo.requireProfile(profileId);
+    const today = localDate(this.repo.clock(), profile.timezone);
+    const to = toDate ?? today;
+    const from = fromDate ?? addDays(to, -48);
+    if (from > to) throw new Error('from must be on or before to');
+    const dates: string[] = [];
+    for (let date = from; date <= to && dates.length < 400; date = addDays(date, 1)) dates.push(date);
+    const evidenceCounts = new Map<string, number>();
+    for (const evidence of this.repo.listEvidence(profileId)) {
+      const date = localDate(evidence.timestamp, profile.timezone);
+      if (date >= from && date <= to) evidenceCounts.set(date, (evidenceCounts.get(date) ?? 0) + 1);
+    }
+    const exclusions = this.repo.listReviewExclusions(profileId);
+    const confirmed = new Map<string, number>();
+    for (const activity of this.repo.listActivities(profileId)) {
+      if (activity.excluded || activity.private || activityExcludedByRules(activity, exclusions)) continue;
+      for (const entry of activity.timeEntries) {
+        if (entry.workDate < from || entry.workDate > to || !entry.confirmedSeconds) continue;
+        confirmed.set(entry.workDate, (confirmed.get(entry.workDate) ?? 0) + entry.confirmedSeconds);
+      }
+    }
+    const reviewed = new Set<string>();
+    const rows = this.repo.db.prepare('SELECT window_start FROM reports WHERE profile_id=? AND finalized_at IS NOT NULL').all(profileId) as Array<{ window_start: string }>;
+    for (const row of rows) reviewed.add(localDate(row.window_start, profile.timezone));
+    const days = dates.map((date) => {
+      const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+      const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+      return {
+        date,
+        evidenceCount: evidenceCounts.get(date) ?? 0,
+        confirmedSeconds: confirmed.get(date) ?? 0,
+        reviewed: reviewed.has(date),
+        holiday: profile.holidays.includes(date),
+        workingDay: profile.workingDays.includes(weekday) && !profile.holidays.includes(date),
+      };
+    });
+    return { schemaVersion: SCHEMA_VERSION, profileId, today, days };
   }
 
   createSelection(profileId: string, input: { evidenceIds: string[]; evidenceParts?: Record<string, string[]>; start?: string; end?: string; now?: string }): { selectionId: string } {

@@ -61,7 +61,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
   {
     id: 'jira', group: 'workspace',
     labelKey: 'settings.nav.jira', descriptionKey: 'settings.desc.jira',
-    keywords: ['jira', 'worklog', 'delivery', 'submit', 'draft', 'approve', 'reconcile', 'pontaj', 'livrare', 'trimitere', 'ciornă'],
+    keywords: ['jira', 'worklog', 'draft', 'approve', 'mcp', 'agent', 'pontaj', 'ciornă', 'aprobare'],
   },
   {
     id: 'retention', group: 'data',

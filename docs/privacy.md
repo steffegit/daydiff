@@ -38,13 +38,12 @@
 - **Purge profile**: deletes the profile and cascading indexed data. Original source files and previously exported local files remain. Release A never delivered data remotely, so there are no remote worklogs to recall. A future connected integration would need a documented remote-retention policy.
 - No automatic backup or versioned restore exists. See [recovery.md](recovery.md).
 
-## MCP and Jira (Release B)
+## MCP and Jira
 
 - **MCP stdio** is spawned by the local agent host and needs no token, database path, or environment export; it reads the canonical per-computer database and auto-selects the only profile when there is exactly one. **MCP Streamable HTTP** binds loopback by default, auto-generates and prints a bearer token when none is supplied, requires `Authorization: Bearer <token>` on `/mcp`, validates Host/Origin (DNS-rebinding protection), rejects foreign origins, caps bodies at 1 MiB, and has no CORS allow headers. Non-loopback binding requires explicit `--allow-non-loopback`; cloud use is via an authenticated HTTPS tunnel/reverse proxy and `--allowed-host`. Daydiff has no hosted MCP server; everything stays local.
-- MCP tools return reviewed activity metadata and deterministic report content only. Raw transcripts, redacted excerpts, file paths, native locators, credentials, and hidden personal sources are not returned. There is no MCP tool for approval, import/discovery, delete/purge/retention, or finalization. `daydiff_jira_submit_approved` only acts on a delivery already approved by a human locally.
-- **Jira credentials** come from process environment (`JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`) and are never stored in SQLite, logs, reports, or MCP output. Stored `jira_accounts` metadata is non-secret (site, account ID/name/email, timezone, version, permission booleans). No integration credential is persisted in a custom store; inject secrets from the OS keychain/session environment.
-- Jira payloads contain only issue key, reviewed start, confirmed duration, and concise reviewed activity description in ADF; no raw chat, finance labels, or internal rates. Only explicitly human-approved deliveries are sent. Timeouts become UNKNOWN and are reconciled read-only before any fresh approval/retry.
-- The Docker Jira mock is synthetic local test infrastructure and uses fake credentials; it is never represented as a live Jira connection.
+- MCP tools return reviewed activity metadata and deterministic report content only. Raw transcripts, redacted excerpts, file paths, native locators, credentials, and hidden personal sources are not returned. There is no MCP tool for approval, import/discovery, delete/purge/retention, or finalization. `daydiff_jira_ready_worklogs` only returns worklogs a human approved locally.
+- **Daydiff never connects to Jira** and stores no Jira credentials. Your agent posts approved worklogs with its own Jira MCP server, under that server's authentication.
+- A worklog handed to the agent contains only the issue key, reviewed start, confirmed duration and the short reviewed activity title: no raw chat, finance labels or rates. Once it is in the agent's context, the agent's host and model provider can see it.
 
 ## Agent Skill and model boundary
 

@@ -15,7 +15,7 @@ Daydiff packages an unsigned Electron desktop shell around the same local server
 
 CI workflows:
 
-- `.github/workflows/ci.yml` — typecheck, Vitest, Playwright e2e, build/demo seed, and the Docker Jira mock smoke on every PR/main push.
+- `.github/workflows/ci.yml` — typecheck, Vitest, Playwright e2e and build/demo seed on every PR/main push.
 - `.github/workflows/package.yml` — runs on `workflow_dispatch`, pushes to `main`, and `v*` tags. Builds the matrix above, smoke-tests packaged apps where practical, uploads artifacts, and attaches all artifacts plus `SHA256SUMS.txt` to a GitHub Release for `v*` tags.
 
 Artifacts are unsigned by design (`CSC_IDENTITY_AUTO_DISCOVERY=false`, mac `identity: null`). You can sign/notarize the DMG or installer yourself; no Apple Developer ID, Windows certificate, or secrets are required to build.

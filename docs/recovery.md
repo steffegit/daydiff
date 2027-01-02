@@ -5,7 +5,7 @@
 - SQLite database: canonical per-computer DB `~/.daydiff/daydiff.sqlite` used by CLI, desktop, and MCP; demo DB `.daydiff/demo.sqlite`; override with `--db` or `DAYDIFF_DB`/`DAYDIFF_DEMO_DB`. If the canonical database does not exist and `.daydiff/daydiff.sqlite` exists in the current directory, Daydiff safely migrates a consistent copy to the canonical path and keeps the original file as a backup; on migration failure it falls back to the legacy file with a warning.
 - WAL mode is enabled with a 5-second busy timeout, foreign keys on, `synchronous=NORMAL` (override with `DAYDIFF_SQLITE_SYNC=FULL`), `PRAGMA optimize` on open/close, WAL auto-checkpoint 1000 pages, 64 MB WAL journal limit, and truncate checkpoint on clean close. Migrations are ordered SQL files tracked in `schema_migrations`.
 - Storage footprint and reclaim: `daydiff storage --profile ID` shows DB/WAL/SHM bytes, table/profile counts, free pages; `daydiff compact [--vacuum]` optimizes, checkpoints/truncates WAL, and optionally rewrites the DB to reclaim free pages and enable incremental auto-vacuum. See [performance-storage.md](performance-storage.md).
-- Reviewed activities, evidence links, original inferred values, time entries, policies, selections, reports, local Jira drafts, deliveries, and review events persist across restarts.
+- Reviewed activities, evidence links, original inferred values, time entries, policies, selections, reports, the Jira worklog journal, and review events persist across restarts.
 - No automatic backup exists. To keep a local snapshot, copy the database while the app is stopped (including `-wal`/`-shm` if present). SQLite `.backup` is not exposed in the CLI yet.
 
 ## Failure scenarios and responses
@@ -48,25 +48,26 @@ npx tsx src/cli/main.ts purge --profile work --confirm --db <db>
 
 `undo` restores the previous activity or time-entry row snapshot and marks the review event undone. It does not undo merges, splits, evidence deletion, policy import, purge, or report generation. Original source files are never removed by any Daydiff command.
 
-## Jira delivery recovery (Release B)
+## Jira worklog recovery
+
+Daydiff never posts to Jira; your agent does, with its own Jira MCP server. See [jira-integration.md](jira-integration.md).
 
 | Situation | State | Recovery |
 |---|---|---|
-| Preflight blocked (auth/permission/issue/duplicate) | stays `DRAFT` or `APPROVED` with error | Fix env/access or duplicate; rerun preflight/approval. Nothing was sent |
-| Rate limit / validation / 4xx rejection | `FAILED` with code/retry-after in events | `daydiff jira reopen --id`, then fresh human approval; no automatic retry |
-| Timeout / network / 5xx after send | `UNKNOWN` | `daydiff jira reconcile --id` (read-only GET). Match → `SUBMITTED` with remote ID; no match → `FAILED` (`NO_REMOTE_MATCH`), then reopen + fresh approval |
-| Likely existing remote match | `REMOTE_MATCH` on `DRAFT`/`APPROVED` | Local `jira reconcile --link-existing` or UI “Link existing remote worklog” after review; no POST |
-| Submitted entry edited | `SUBMITTED` parent | `jira correction --id` / UI Prepare correction → DRAFT UPDATE → preflight → human approval → PUT; parent becomes `SUPERSEDED` |
-| Offline before send | preflight blocked `NETWORK`, stays `APPROVED` | Restore connectivity and submit again; no claim/POST occurred |
-| Credentials missing after restart | drafts/journal intact, remote calls blocked `JIRA_NOT_CONFIGURED` | Re-export env credentials; tokens are intentionally not stored |
+| Draft cannot be approved (no start time, overlap, changed data) | stays `DRAFT` with the reason | Fix the activity, then prepare drafts again and approve |
+| Time changed after approval | `APPROVED`, listed as `blocked` for the agent | Prepare drafts again; the old one becomes `SUPERSEDED` and the new one needs approval |
+| Agent posted but did not mark it logged | `APPROVED` | Check Jira, then *Mark as logged* in Settings → Jira or `daydiff jira mark-logged` |
+| You logged the time in Jira yourself | `DRAFT` or `APPROVED` | Approve if needed, then *Mark as logged* so the agent skips it |
+| Time changed after it was logged | `SUBMITTED` | Update the worklog in Jira; Daydiff warns but does not draft it again |
+| Record from an older version left `UNKNOWN`/`SENDING` | legacy state | Check Jira, then mark it logged or discard it |
 
-No background retry or batch replay exists. Delivery events are append-only in `jira_delivery_events`; `jira deliveries` and the UI journal show state, attempts, remote ID, payload digest, and last error.
+Journal events are append-only in `jira_delivery_events` and record who approved each worklog and who reported it logged.
 
 ## What remains after deletion/purge
 
 - Original source files remain wherever they are stored.
 - Files already exported or downloaded remain plain local files; Daydiff cannot recall them.
-- Release B Jira deliveries may exist remotely if a human explicitly approved and submitted them. Purging the local profile deletes local `jira_deliveries`/events and cannot delete remote Jira worklogs; remove or correct them in Jira separately. Before purge, export remote IDs from the delivery journal if needed.
+- Worklogs your agent logged in Jira stay in Jira. Purging the local profile deletes the local `jira_deliveries`/events journal but cannot delete remote worklogs; remove or correct them in Jira. Before purge, export Jira worklog IDs from the journal if needed.
 - No search index or cached preview other than SQLite reports exists; deleting evidence marks reports stale and clears stored evidence excerpt/metadata.
 
 ## Known recovery gaps

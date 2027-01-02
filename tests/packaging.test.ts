@@ -34,12 +34,11 @@ describe('cross-platform packaging configuration', () => {
     expect(existsSync(resolve(root, 'src/desktop/main.ts'))).toBe(true);
   });
 
-  it('has GitHub Actions for CI, Docker, unsigned DMG arm64/x64, Windows, Linux x64/arm64, Flatpak and BSD portable', () => {
+  it('has GitHub Actions for CI, unsigned DMG arm64/x64, Windows, Linux x64/arm64, Flatpak and BSD portable', () => {
     const ci = read('.github/workflows/ci.yml');
     expect(ci).toContain('npm run typecheck');
     expect(ci).toContain('npm test');
     expect(ci).toContain('npm run test:e2e');
-    expect(ci).toContain('npm run test:docker');
     const workflow = read('.github/workflows/package.yml');
     expect(workflow).toContain('CSC_IDENTITY_AUTO_DISCOVERY: \'false\'');
     expect(workflow).toContain('macos-15');

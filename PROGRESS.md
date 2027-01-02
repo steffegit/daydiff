@@ -40,7 +40,7 @@ Frozen at Monday 2027-01-11 09:55 Europe/Bucharest; reviewed work date Friday 20
 
 ## Release B slice completed after Release A
 
-- MCP server (stdio + token-protected Streamable HTTP), Jira Cloud REST v3 worklog delivery with human approval/reconciliation/correction, Jira delivery UI panel, and Docker synthetic Jira mock. See [PROGRESS-B.md](PROGRESS-B.md), [docs/mcp.md](docs/mcp.md), [docs/jira-integration.md](docs/jira-integration.md), and [docs/testing-docker.md](docs/testing-docker.md).
+- MCP server (stdio + token-protected Streamable HTTP), Jira Cloud REST v3 worklog delivery with human approval/reconciliation/correction, Jira delivery UI panel, and Docker synthetic Jira mock. See [PROGRESS-B.md](PROGRESS-B.md), [docs/mcp.md](docs/mcp.md), and [docs/jira-integration.md](docs/jira-integration.md). The direct Jira REST delivery and Docker mock were later replaced by a handoff to the agent's Jira MCP server (decision 30 in [docs/decisions.md](docs/decisions.md)).
 
 ## Remaining gaps / backlog
 

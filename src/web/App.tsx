@@ -1,28 +1,34 @@
-import { ArrowRight, FileText, ListChecks, Loader2, Moon, Settings, ShieldCheck, Sun, Undo2, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Evidence, GlobalSettings, GlobalSettingsPatch, Locale, Profile, ReviewState, ThemePreference } from '../contracts.js';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, Moon, PanelLeft, PanelRight, Settings, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  DaySummary, DaySummaryResponse, Evidence, GlobalSettings, GlobalSettingsPatch, Locale, Profile, ReviewState, ThemePreference,
+} from '../contracts.js';
 import { ActivityPanel } from './ActivityPanel.js';
 import { api, hasToken } from './api.js';
-import { DayBar } from './components/DayBar.js';
-import { FlowSteps, type FlowStep } from './components/FlowSteps.js';
 import { Button } from './components/ui/button.js';
-import { LanguageSelect } from './components/ui/language-select.js';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
-import { Tooltip, TooltipProvider } from './components/ui/tooltip.js';
+import { TooltipProvider } from './components/ui/tooltip.js';
 import { cn } from './components/ui/utils.js';
 import { I18nProvider, useI18n } from './i18n.js';
 import { LogoMark } from './Icons.js';
 import { Onboarding } from './Onboarding.js';
 import { OutputPanel } from './OutputPanel.js';
-import { SettingsDialog } from './settings/SettingsDialog.js';
-import { ThreadPanel } from './ThreadPanel.js';
-import { addCalendarDays, formatDuration } from './time.js';
+import { SettingsPage } from './settings/SettingsPage.js';
+import { CommandPalette, type PaletteAction } from './shell/CommandPalette.js';
+import { DayHeader } from './shell/DayHeader.js';
+import { DayTimeline } from './shell/DayTimeline.js';
+import { evidenceActivityMap, projectColorMap } from './shell/projectColors.js';
+import { Sidebar, type DaysView } from './shell/Sidebar.js';
+import { useMediaQuery } from './shell/useMediaQuery.js';
+import { pinnedEvidenceIds, ThreadPanel } from './ThreadPanel.js';
+import { addCalendarDays, todayInTimezone } from './time.js';
 import { WorkContextBar } from './work/WorkContextBar.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCALE_KEY = 'daydiff.locale';
 const THEME_KEY = 'daydiff.theme';
-type View = 'review' | 'output';
+const DAYS_VIEW_KEY = 'daydiff.daysView';
+const WIDE_QUERY = '(min-width: 1280px)';
+const SIDEBAR_QUERY = '(min-width: 1024px)';
 
 const FALLBACK_SETTINGS: GlobalSettings = {
   schemaVersion: '1.0.0', locale: 'en', theme: 'dark', timezone: null,
@@ -36,6 +42,16 @@ function resolvedTheme(theme: ThemePreference): 'dark' | 'light' {
 
 function storedLocale(): Locale {
   try { return window.localStorage.getItem(LOCALE_KEY) === 'ro' ? 'ro' : 'en'; } catch { return 'en'; }
+}
+
+function storedDaysView(): DaysView {
+  try { return window.localStorage.getItem(DAYS_VIEW_KEY) === 'month' ? 'month' : 'list'; } catch { return 'list'; }
+}
+
+function monthRange(year: number, monthIndex: number): [string, string] {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const last = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  return [`${year}-${pad(monthIndex + 1)}-01`, `${year}-${pad(monthIndex + 1)}-${pad(last)}`];
 }
 
 export function App() {
@@ -53,6 +69,21 @@ export function App() {
   );
 }
 
+function BrandScreen({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="loading-screen flex h-dvh flex-col bg-background text-foreground">
+      <div className="app-drag h-[52px] shrink-0" />
+      <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-[52px]">
+        <div className="flex items-center gap-2.5">
+          <LogoMark className="size-6 text-foreground" />
+          <p className="wordmark text-[15px] font-semibold">Daydiff</p>
+        </div>
+        {children}
+      </div>
+    </main>
+  );
+}
+
 function AppWorkspace() {
   const { t, locale, setLocale } = useI18n();
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -65,11 +96,20 @@ function AppWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  const [view, setView] = useState<View>('review');
-  const [activeStep, setActiveStep] = useState<FlowStep>('day');
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [page, setPage] = useState<'day' | 'settings'>('day');
   const [settingsSection, setSettingsSection] = useState<string | undefined>(undefined);
   const [settings, setSettings] = useState<GlobalSettings>(FALLBACK_SETTINGS);
+  const [days, setDays] = useState<Map<string, DaySummary>>(new Map());
+  const [today, setToday] = useState<string | null>(null);
+  const [daysView, setDaysViewState] = useState<DaysView>(storedDaysView);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const wide = useMediaQuery(WIDE_QUERY);
+  const sidebarFits = useMediaQuery(SIDEBAR_QUERY);
+  const [outputOpen, setOutputOpen] = useState(() => { try { return window.matchMedia(WIDE_QUERY).matches; } catch { return false; } });
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const loadedMonths = useRef(new Set<string>());
+  const settingsTriggerRef = useRef<HTMLElement | null>(null);
   const [theme, setThemeState] = useState<ThemePreference>(() => {
     try {
       const stored = window.localStorage.getItem(THEME_KEY);
@@ -77,6 +117,15 @@ function AppWorkspace() {
     } catch { /* storage may be unavailable */ }
     return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
   });
+
+  // The output panel docks beside the day on wide windows and floats over it otherwise.
+  useEffect(() => { setOutputOpen(wide); }, [wide]);
+  useEffect(() => { if (sidebarFits) setDrawerOpen(false); }, [sidebarFits]);
+
+  const setDaysView = (next: DaysView): void => {
+    setDaysViewState(next);
+    try { window.localStorage.setItem(DAYS_VIEW_KEY, next); } catch { /* storage may be unavailable */ }
+  };
 
   const updateGlobalSettings = useCallback(async (patch: GlobalSettingsPatch): Promise<GlobalSettings> => {
     const next = await api<GlobalSettings>('/api/settings', { method: 'PATCH', body: patch });
@@ -101,28 +150,34 @@ function AppWorkspace() {
     return () => media.removeEventListener?.('change', listener);
   }, [theme]);
 
-  useEffect(() => {
-    const handler = (event: KeyboardEvent): void => {
-      if ((event.metaKey || event.ctrlKey) && event.key === ',' && !event.altKey && !event.shiftKey) {
-        event.preventDefault();
-        setSettingsOpen(true);
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+  const openSettings = useCallback((section?: string, trigger?: HTMLElement | null): void => {
+    settingsTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setSettingsSection(section);
+    setPaletteOpen(false);
+    setDrawerOpen(false);
+    setPage('settings');
+  }, []);
+
+  const closeSettings = useCallback((): void => {
+    setPage('day');
+    const trigger = settingsTriggerRef.current;
+    window.requestAnimationFrame(() => {
+      if (trigger?.isConnected) trigger.focus();
+      else document.querySelector<HTMLElement>('.settings-button')?.focus();
+    });
   }, []);
 
   useEffect(() => {
     if (!hasToken()) return;
     void api<GlobalSettings>('/api/settings').then((loaded) => {
       setSettings(loaded);
-      let storedLocale: string | null = null;
+      let storedLocaleValue: string | null = null;
       let storedTheme: string | null = null;
       try {
-        storedLocale = window.localStorage.getItem(LOCALE_KEY);
+        storedLocaleValue = window.localStorage.getItem(LOCALE_KEY);
         storedTheme = window.localStorage.getItem(THEME_KEY);
       } catch { /* storage may be unavailable */ }
-      if (!storedLocale && loaded.locale !== 'en') setLocale(loaded.locale);
+      if (!storedLocaleValue && loaded.locale !== 'en') setLocale(loaded.locale);
       if (!storedTheme && loaded.theme !== 'dark') setThemeState(loaded.theme);
     }).catch(() => undefined);
   }, [setLocale]);
@@ -132,20 +187,6 @@ function AppWorkspace() {
     const timer = window.setTimeout(() => setToast(''), 4200);
     return () => window.clearTimeout(timer);
   }, [toast]);
-
-  useEffect(() => {
-    if (view !== 'review') return undefined;
-    const onScroll = (): void => {
-      const review = document.getElementById('step-review');
-      const evidence = document.getElementById('step-evidence');
-      if (review && review.getBoundingClientRect().top <= 180) setActiveStep('review');
-      else if (evidence && evidence.getBoundingClientRect().top <= 220) setActiveStep('evidence');
-      else setActiveStep('day');
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, [view, state]);
 
   const applyState = useCallback((next: ReviewState): void => {
     setState(next);
@@ -169,7 +210,25 @@ function AppWorkspace() {
     void api(`/api/profile/${state.profile.id}`, { method: 'PATCH', body: { locale: next } }).catch(() => undefined);
   };
 
-  const kindLabel = (kind: Profile['kind']): string => t(kind === 'work' ? 'onboarding.kind.work' : kind === 'client' ? 'onboarding.kind.client' : 'onboarding.kind.personal');
+  /** Merge a range of day summaries into the cache used by the day list and the calendar. */
+  const loadDays = useCallback(async (id: string, from?: string, to?: string, replace = false): Promise<void> => {
+    const query = new URLSearchParams({ profileId: id });
+    if (from) query.set('from', from);
+    if (to) query.set('to', to);
+    try {
+      const result = await api<DaySummaryResponse>(`/api/days?${query.toString()}`);
+      setToday(result.today);
+      setDays((current) => {
+        const next = replace ? new Map<string, DaySummary>() : new Map(current);
+        for (const day of result.days) next.set(day.date, day);
+        return next;
+      });
+    } catch { /* the day list keeps what it has */ }
+  }, []);
+
+  const refreshDay = useCallback((id: string, day: string): void => {
+    if (DATE_RE.test(day)) void loadDays(id, day, day);
+  }, [loadDays]);
 
   const openProfile = useCallback(async (id: string, targetDate?: string): Promise<void> => {
     setLoading(true);
@@ -181,9 +240,12 @@ function AppWorkspace() {
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(id)}&date=${encodeURIComponent(chosenDate)}`);
       setProfileId(id);
       applyState(next);
+      loadedMonths.current = new Set();
+      // The open day can lie outside the default range (e.g. a sample day after today), so fetch it too.
+      void loadDays(id, undefined, undefined, true).then(() => loadDays(id, chosenDate, chosenDate));
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.profileLoad')); }
     finally { setLoading(false); }
-  }, [applyState, t]);
+  }, [applyState, loadDays, t]);
 
   const loadProfiles = useCallback(async (preferred?: string, targetDate?: string): Promise<void> => {
     setLoading(true);
@@ -194,7 +256,8 @@ function AppWorkspace() {
       const params = new URLSearchParams(window.location.search);
       const wanted = preferred ?? params.get('profile') ?? result.profiles[0]?.id ?? '';
       const selected = result.profiles.find((profile) => profile.id === wanted) ?? result.profiles[0];
-      if (selected) await openProfile(selected.id, targetDate);
+      const linkedDate = params.get('date');
+      if (selected) await openProfile(selected.id, targetDate ?? (linkedDate && DATE_RE.test(linkedDate) ? linkedDate : undefined));
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.profilesLoad')); }
     finally { setLoading(false); }
   }, [openProfile, t]);
@@ -203,6 +266,15 @@ function AppWorkspace() {
     if (!hasToken()) { setLoading(false); return; }
     void loadProfiles();
   }, [loadProfiles]);
+
+  const loadMonth = useCallback((year: number, monthIndex: number): void => {
+    if (!profileId) return;
+    const key = `${year}-${monthIndex}`;
+    if (loadedMonths.current.has(key)) return;
+    loadedMonths.current.add(key);
+    const [from, to] = monthRange(year, monthIndex);
+    void loadDays(profileId, from, to);
+  }, [loadDays, profileId]);
 
   const applySelection = async (ids: string[], parts: Record<string, string[]>): Promise<void> => {
     if (!state) return;
@@ -243,6 +315,7 @@ function AppWorkspace() {
       await api(`/api/evidence/${encodeURIComponent(evidenceId)}?profileId=${encodeURIComponent(state.profile.id)}`, { method: 'DELETE' });
       const remaining = [...selectedIds].filter((id) => id !== evidenceId);
       await applySelection(remaining, selectedParts);
+      refreshDay(state.profile.id, date);
       setToast(t('toast.evidenceDeleted'));
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.deleteEvidence')); }
     finally { setBusy(false); }
@@ -267,7 +340,10 @@ function AppWorkspace() {
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&selectionId=${encodeURIComponent(selected.selectionId)}`);
       applyState(next);
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.refresh')); }
-    finally { setBusy(false); }
+    finally {
+      setBusy(false);
+      refreshDay(state.profile.id, date);
+    }
   };
 
   const changeTimezone = async (nextTimezone: string): Promise<void> => {
@@ -275,6 +351,16 @@ function AppWorkspace() {
     await api(`/api/profile/${encodeURIComponent(state.profile.id)}`, { method: 'PATCH', body: { timezone: nextTimezone } });
     await updateGlobalSettings({ timezone: nextTimezone });
     await reloadCurrent();
+    loadedMonths.current = new Set();
+    void loadDays(state.profile.id, undefined, undefined, true);
+  };
+
+  const reloadForDate = async (errorKey: 'work.error' | 'error.changeDate'): Promise<void> => {
+    if (!state) return;
+    try {
+      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
+      applyState(next);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t(errorKey)); }
   };
 
   const changeWorkFilter = async (changes: { clientId: string | null; projectId: string | null }): Promise<void> => {
@@ -284,29 +370,25 @@ function AppWorkspace() {
       await api(`/api/profile/${encodeURIComponent(state.profile.id)}`, {
         method: 'PATCH', body: { activeClientId: changes.clientId, activeProjectId: changes.projectId },
       });
-      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
-      applyState(next);
+      await reloadForDate('work.error');
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('work.error')); }
     finally { setBusy(false); }
   };
 
   const reloadWork = async (): Promise<void> => {
-    if (!state) return;
     setBusy(true);
-    try {
-      const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(date)}`);
-      applyState(next);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : t('work.error')); }
-    finally { setBusy(false); }
+    try { await reloadForDate('work.error'); } finally { setBusy(false); }
   };
 
   const changeDate = async (nextDate: string): Promise<void> => {
     if (!state || !DATE_RE.test(nextDate)) return;
     setDate(nextDate);
+    setDrawerOpen(false);
     setBusy(true);
     try {
       const next = await api<ReviewState>(`/api/state?profileId=${encodeURIComponent(state.profile.id)}&date=${encodeURIComponent(nextDate)}`);
       applyState(next);
+      if (!days.has(nextDate)) refreshDay(state.profile.id, nextDate);
     } catch (caught) { setError(caught instanceof Error ? caught.message : t('error.changeDate')); }
     finally { setBusy(false); }
   };
@@ -322,40 +404,76 @@ function AppWorkspace() {
     finally { setBusy(false); }
   };
 
-  const settingsTriggerRef = useRef<HTMLElement | null>(null);
-  const openSettings = (section?: string, trigger?: HTMLElement | null): void => {
-    settingsTriggerRef.current = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    setSettingsSection(section);
-    setSettingsOpen(true);
+  const finalize = async (): Promise<void> => {
+    if (!state) return;
+    setBusy(true);
+    try {
+      await api('/api/finalize', { method: 'POST', body: { profileId: state.profile.id, selectionId: state.selection.id } });
+      setToast(t('output.finalizedToast'));
+      await reloadCurrent();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('output.finalizeError')); }
+    finally { setBusy(false); }
   };
 
-  const goToStep = (step: FlowStep): void => {
-    if (step === 'output') {
-      setView('output');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+  const showSidebar = (): void => {
+    if (sidebarFits) setSidebarHidden(false);
+    else setDrawerOpen(true);
+  };
+
+  const toggleSidebar = (): void => {
+    if (sidebarFits) setSidebarHidden((value) => !value);
+    else setDrawerOpen((value) => !value);
+  };
+
+  // App-wide shortcuts. Each is skipped while a text field has focus so typing is never hijacked.
+  const shortcutsRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  shortcutsRef.current = (event: KeyboardEvent): void => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
+      event.preventDefault();
+      if (page === 'settings') closeSettings(); else openSettings();
       return;
     }
-    if (view !== 'review') setView('review');
-    window.requestAnimationFrame(() => {
-      const id = step === 'day' ? 'step-day' : step === 'evidence' ? 'step-evidence' : 'step-review';
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    if (!state || page !== 'day') return;
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      setPaletteOpen((value) => !value);
+      return;
+    }
+    if (mod && !event.altKey && !event.shiftKey && event.key === '\\') {
+      event.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"]')) return;
+      if (drawerOpen) { setDrawerOpen(false); return; }
+      if (outputOpen && !wide) setOutputOpen(false);
+    }
   };
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => shortcutsRef.current(event);
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  const pinnedIds = useMemo(() => (state ? pinnedEvidenceIds(state) : new Set<string>()), [state]);
+  const colors = useMemo(() => (state ? projectColorMap(state) : new Map<string, string>()), [state]);
+  const evidenceActivities = useMemo(() => (state ? evidenceActivityMap(state.activities) : new Map()), [state]);
+  const dayList = useMemo(() => [...days.values()], [days]);
 
   if (!hasToken()) {
     return (
-      <main className="locked-screen flex min-h-dvh flex-col items-center justify-center gap-5 bg-background p-6">
-        <div className="locked-card w-full max-w-[480px] rounded-2xl border border-border bg-card p-7 shadow-pop sm:p-8">
-          <div className="brand-block mb-6 flex items-center gap-3">
-            <LogoMark className="brand-mark size-9 text-brand" />
-            <div>
-              <p className="wordmark text-[18px] font-semibold tracking-tight">Daydiff</p>
-              <span className="block text-[12.5px] text-muted-foreground">{t('brand.caption')}</span>
-            </div>
+      <main className="locked-screen flex h-dvh flex-col bg-background text-foreground">
+        <div className="app-drag h-[52px] shrink-0" />
+        <div className="flex flex-1 items-center justify-center px-6 pb-[52px]">
+          <div className="w-full max-w-[420px]">
+            <LogoMark className="size-6 text-foreground" />
+            <h1 className="mt-5 text-[20px] font-semibold tracking-[-0.01em]">{t('locked.title')}</h1>
+            <p className="mt-2 leading-relaxed text-muted-foreground">
+              {t('locked.body', { demo: 'npm run demo', review: 'daydiff review --profile work' })}
+            </p>
           </div>
-          <p className="mb-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-brand">{t('locked.eyebrow')}</p>
-          <h1 className="text-[26px] font-semibold leading-tight tracking-tight">{t('locked.title')}</h1>
-          <p className="mt-3 text-[14.5px] leading-relaxed text-muted-foreground">{t('locked.body', { demo: 'npm run demo', review: 'daydiff review --profile work' })}</p>
         </div>
       </main>
     );
@@ -363,13 +481,9 @@ function AppWorkspace() {
 
   if (loading && !state && profiles.length === 0) {
     return (
-      <main className="loading-screen flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-muted-foreground">
-        <div className="brand-block flex items-center gap-3">
-          <LogoMark className="brand-mark size-9 text-brand" />
-          <p className="wordmark text-[18px] font-semibold tracking-tight text-foreground">Daydiff</p>
-        </div>
-        <p className="flex items-center gap-2 text-[14px]"><Loader2 className="size-4 animate-spin" />{t('loading.reading')}</p>
-      </main>
+      <BrandScreen>
+        <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />{t('loading.reading')}</p>
+      </BrandScreen>
     );
   }
 
@@ -377,7 +491,7 @@ function AppWorkspace() {
     return (
       <>
         {error && (
-          <div className="error-banner error-banner-global fixed inset-x-4 top-4 z-[500] mx-auto flex max-w-xl items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-card px-4 py-3 text-[14px] text-destructive shadow-pop" role="alert">
+          <div className="error-banner error-banner-global fixed inset-x-4 top-14 z-[500] mx-auto flex max-w-xl items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-popover px-3 py-2 text-destructive shadow-pop" role="alert">
             <span>{error}</span>
             <Button variant="ghost" size="iconSm" aria-label={t('common.dismiss')} onClick={() => setError('')}><X /></Button>
           </div>
@@ -389,242 +503,157 @@ function AppWorkspace() {
 
   if (!state) {
     return (
-      <main className="loading-screen flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-muted-foreground">
-        {error && <div className="error-banner rounded-xl border border-destructive/40 bg-card px-4 py-3 text-[14px] text-destructive" role="alert">{error}</div>}
-        <div className="brand-block flex items-center gap-3">
-          <LogoMark className="brand-mark size-9 text-brand" />
-          <p className="wordmark text-[18px] font-semibold tracking-tight text-foreground">Daydiff</p>
-        </div>
-        <p className="flex items-center gap-2 text-[14px]"><Loader2 className="size-4 animate-spin" />{t('loading.preparing')}</p>
-      </main>
+      <BrandScreen>
+        {error && <div className="error-banner rounded-md border border-destructive/40 px-3 py-2 text-destructive" role="alert">{error}</div>}
+        <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />{t('loading.preparing')}</p>
+      </BrandScreen>
     );
   }
 
+  const resolved = resolvedTheme(theme);
   const unreadable = state.sources.filter((source) => Boolean(source.lastError)).length;
-  const includedCount = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selectedIds.has(evidence.id))).length;
+  const sourceStatus = { ready: state.sources.filter((source) => source.enabled !== false && !source.lastError).length, total: state.sources.length, unreadable };
+  const reviewed = days.get(date)?.reviewed ?? false;
+  const compact = !sidebarFits;
+  const sidebarVisible = sidebarFits && !sidebarHidden;
+  const currentToday = today ?? todayInTimezone(state.profile.timezone);
+
+  const errorBanner = error && (
+    <div className="error-banner mx-4 mt-3 flex items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/10 py-1.5 pl-3 pr-1.5 text-destructive" role="alert">
+      <span>{error}</span>
+      <Button variant="ghost" size="iconSm" aria-label={t('common.dismiss')} onClick={() => setError('')}><X /></Button>
+    </div>
+  );
+
+  const toastNode = toast && (
+    <div className="toast fixed bottom-5 left-1/2 z-[500] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover px-3 py-2 font-medium text-foreground shadow-pop" role="status" aria-live="polite">
+      <Check className="size-3.5 text-brand" />
+      {toast}
+    </div>
+  );
+
+  if (page === 'settings') {
+    return (
+      <div className="app-shell h-dvh overflow-hidden bg-background text-foreground">
+        <SettingsPage
+          initialSection={settingsSection}
+          onClose={closeSettings}
+          state={state}
+          profiles={profiles}
+          profileId={profileId}
+          onProfileChange={(id) => { void openProfile(id); }}
+          locale={locale}
+          setLocale={changeLocale}
+          theme={theme}
+          setTheme={changeTheme}
+          settings={settings}
+          updateSettings={updateGlobalSettings}
+          onTimezoneChange={changeTimezone}
+          onChanged={reloadCurrent}
+          onPurged={async () => { setPage('day'); await loadProfiles(); }}
+          onError={setError}
+          onToast={setToast}
+        />
+        {error && <div className="fixed inset-x-0 top-12 z-[500] mx-auto max-w-xl">{errorBanner}</div>}
+        {toastNode}
+      </div>
+    );
+  }
+
+  const paletteActions: PaletteAction[] = [
+    { id: 'today', label: t('palette.goToday'), icon: <CalendarDays className="size-3.5" />, run: () => { void changeDate(currentToday); } },
+    { id: 'previous', label: t('top.previousDay'), icon: <ChevronLeft className="size-3.5" />, run: () => { void changeDate(addCalendarDays(date, -1)); } },
+    { id: 'next', label: t('top.nextDay'), icon: <ChevronRight className="size-3.5" />, run: () => { void changeDate(addCalendarDays(date, 1)); } },
+    { id: 'finalize', label: t('day.finalize'), icon: <Check className="size-3.5" />, run: () => { void finalize(); } },
+    { id: 'output', label: outputOpen ? t('output.hidePanel') : t('output.showPanel'), icon: <PanelRight className="size-3.5" />, hint: '', run: () => setOutputOpen((value) => !value) },
+    { id: 'sidebar', label: sidebarVisible || drawerOpen ? t('days.hideSidebar') : t('days.showSidebar'), icon: <PanelLeft className="size-3.5" />, hint: '⌘\\', run: toggleSidebar },
+    { id: 'theme', label: t('nav.switchTheme', { mode: t(resolved === 'dark' ? 'nav.lightMode' : 'nav.darkMode') }), icon: <Moon className="size-3.5" />, run: () => changeTheme(resolved === 'dark' ? 'light' : 'dark') },
+    { id: 'settings', label: t('nav.settings'), icon: <Settings className="size-3.5" />, hint: '⌘,', run: () => openSettings() },
+  ];
+
+  const sidebarProps = {
+    profiles, profileId,
+    onProfileChange: (id: string) => { setDrawerOpen(false); void openProfile(id); },
+    days, today: currentToday, selectedDate: date,
+    onSelectDate: (next: string) => { void changeDate(next); },
+    view: daysView, onViewChange: setDaysView, onMonthView: loadMonth,
+    timezone: state.profile.timezone, sourceStatus,
+    onOpenSettings: (trigger?: HTMLElement | null) => openSettings(undefined, trigger),
+    onOpenPalette: () => { setDrawerOpen(false); setPaletteOpen(true); },
+  };
 
   return (
-    <div className="app-shell min-h-dvh bg-background text-foreground">
-      <aside className="sidebar fixed inset-y-0 left-0 z-40 hidden w-[252px] flex-col border-r border-border bg-sidebar lg:flex">
-        <div className="brand-block flex items-center gap-3 px-5 pb-5 pt-6">
-          <LogoMark className="brand-mark size-8 text-brand" />
-          <div>
-            <p className="wordmark text-[17px] font-semibold leading-none tracking-tight">Daydiff</p>
-            <span className="brand-caption mt-1 block text-[12px] text-muted-foreground">{t('brand.caption')}</span>
-          </div>
-        </div>
+    <div className="app-shell flex h-dvh overflow-hidden bg-background text-foreground">
+      {sidebarVisible && <Sidebar {...sidebarProps} onCollapse={() => setSidebarHidden(true)} className="w-[248px] shrink-0" />}
 
-        <div className="px-4">
-          <label className="sidebar-profile block" htmlFor="sidebar-profile">
-            <span className="mb-1.5 block px-1 text-[12px] font-medium text-muted-foreground">{t('nav.profile')}</span>
-            <Select value={profileId} onValueChange={(id) => { void openProfile(id); }}>
-              <SelectTrigger id="sidebar-profile" aria-label={t('nav.profile')} className="h-10 bg-card text-[14px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {profiles.map((profile) => <SelectItem key={profile.id} value={profile.id}>{profile.name} ({kindLabel(profile.kind)})</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </label>
-        </div>
+      {compact && drawerOpen && (
+        <>
+          <div className="drawer-backdrop fixed inset-0 z-40 bg-black/50 animate-fade-in" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
+          <Sidebar {...sidebarProps} onCollapse={() => setDrawerOpen(false)} className="sidebar-drawer fixed inset-y-0 left-0 z-50 w-[min(280px,86vw)] shadow-pop animate-slide-in-left" />
+        </>
+      )}
 
-        <nav className="side-nav mt-6 flex-1 px-3" aria-label={t('nav.primary')}>
-          <p className="px-3 pb-2 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{t('nav.workspace')}</p>
-          <div className="space-y-1">
-            <button
-              type="button"
-              className={cn(
-                'nav-item flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[14.5px] font-medium transition-colors',
-                view === 'review' ? 'is-active bg-brand-soft text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
-              aria-current={view === 'review' ? 'page' : undefined}
-              onClick={() => setView('review')}
-            >
-              <ListChecks className={cn('size-[18px] shrink-0', view === 'review' && 'text-brand')} />
-              <span className="flex-1">{t('nav.review')}</span>
-              <span className="nav-count rounded-full bg-muted px-2 py-0.5 text-[12px] tabular-nums text-muted-foreground">{selectedIds.size}</span>
-            </button>
-            <button
-              type="button"
-              className={cn(
-                'nav-item flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[14.5px] font-medium transition-colors',
-                view === 'output' ? 'is-active bg-brand-soft text-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
-              aria-current={view === 'output' ? 'page' : undefined}
-              onClick={() => setView('output')}
-            >
-              <FileText className={cn('size-[18px] shrink-0', view === 'output' && 'text-brand')} />
-              <span className="flex-1">{t('nav.output')}</span>
-              <span className="nav-count rounded-full bg-muted px-2 py-0.5 text-[12px] tabular-nums text-muted-foreground">{locale.toUpperCase()}</span>
-            </button>
-          </div>
-
-          <p className="mt-6 px-3 pb-2 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">{t('nav.manage')}</p>
-          <button
-            type="button"
-            className="nav-item flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[14.5px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            onClick={(event) => openSettings(undefined, event.currentTarget)}
-          >
-            <Settings className="size-[18px] shrink-0" />
-            <span className="flex-1">{t('nav.settings')}</span>
-            <span className={cn('nav-status-dot size-2 rounded-full', unreadable > 0 ? 'bg-warning' : 'bg-success')} aria-hidden="true" />
-          </button>
-        </nav>
-
-        <div className="sidebar-footer border-t border-border p-4">
-          <div className="local-note flex items-start gap-2.5 rounded-lg bg-muted/50 p-3">
-            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" />
-            <div>
-              <strong className="block text-[13px] font-medium text-secondary-foreground">{t('nav.localWorkspace')}</strong>
-              <span className="mt-0.5 block text-[12px] leading-snug text-muted-foreground">{t('nav.localNote')}</span>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <div className="main-shell flex min-h-dvh flex-col lg:pl-[252px]">
-        <header className="topbar sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur-md">
-          <div className="mx-auto flex w-full max-w-[1120px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10 lg:py-4">
-            <div className="flex items-center gap-2.5 lg:hidden">
-              <LogoMark className="size-7 text-brand" />
-              <span className="text-[16px] font-semibold tracking-tight">Daydiff</span>
-            </div>
-            <div className="topbar-heading hidden min-w-0 lg:block">
-              <p className="topbar-eyebrow text-[12px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-                {view === 'review' ? t('top.dailyWorkspace') : t('top.delivery')}
-              </p>
-              <h1 className="mt-0.5 text-[24px] font-semibold tracking-tight">
-                {view === 'review' ? t('top.reviewHeading') : t('top.output')}
-              </h1>
-            </div>
-            <div className="topbar-controls ml-auto flex items-center gap-2">
-              <LanguageSelect onLocaleChange={changeLocale} triggerClassName="h-10 min-w-[124px] bg-card" />
-              <Tooltip content={t('nav.switchTheme', { mode: t(resolvedTheme(theme) === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="theme-toggle bg-card"
-                  aria-label={t('nav.switchTheme', { mode: t(resolvedTheme(theme) === 'dark' ? 'nav.lightMode' : 'nav.darkMode') })}
-                  onClick={() => changeTheme(resolvedTheme(theme) === 'dark' ? 'light' : 'dark')}
-                >
-                  {resolvedTheme(theme) === 'dark' ? <Sun /> : <Moon />}
-                </Button>
-              </Tooltip>
-              <Tooltip content={t('top.undoHint')}>
-                <Button variant="outline" className="bg-card" disabled={busy} onClick={() => { void undo(); }}>
-                  <Undo2 />
-                  <span className="hidden sm:inline">{t('top.undo')}</span>
-                </Button>
-              </Tooltip>
-            </div>
-          </div>
-          <div className="mx-auto flex w-full max-w-[1120px] items-baseline justify-between gap-3 px-4 pb-3 sm:px-6 lg:hidden">
-            <div>
-              <h1 className="text-[20px] font-semibold tracking-tight">{view === 'review' ? t('top.reviewHeading') : t('top.output')}</h1>
-              <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{view === 'review' ? t('top.reviewSubtitle') : t('top.outputSubtitle')}</p>
-            </div>
-          </div>
-        </header>
-
-        {error && (
-          <div className="mx-auto mt-4 flex w-full max-w-[1120px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-10">
-            <div className="error-banner flex w-full items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-[14px] text-destructive" role="alert">
-              <span>{error}</span>
-              <Button variant="ghost" size="iconSm" aria-label={t('common.dismiss')} onClick={() => setError('')}><X /></Button>
-            </div>
-          </div>
-        )}
-
-        <main className={cn('workspace mx-auto w-full max-w-[1120px] flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-10 lg:pb-16 lg:pt-8', busy && 'is-busy')} aria-busy={busy}>
-          <div className="space-y-4">
-            <FlowSteps active={view === 'output' ? 'output' : activeStep} selectedCount={selectedIds.size} includedCount={includedCount} onStep={goToStep} />
-            <DayBar state={state} date={date} busy={busy} onChangeDate={changeDate} onOpenSources={() => openSettings('sources')} />
-            <WorkContextBar state={state} busy={busy} onFilterChange={changeWorkFilter} onChanged={reloadWork} onError={setError} onToast={setToast} />
-          </div>
-
-          <div className="mt-6">
-            <div className="view-pane review-view space-y-6" hidden={view !== 'review'}>
-              <ThreadPanel state={state} selectedIds={selectedIds} selectedParts={selectedParts} busy={busy}
-                onToggle={toggleThread} onTogglePart={togglePart} onDelete={(id) => { void deleteEvidence(id); }} />
-              <ActivityPanel state={state} selectedIds={selectedIds} date={date} busy={busy}
-                onChanged={reloadCurrent} onError={setError} onToast={setToast} />
-              <div className="next-step-card flex flex-wrap items-center justify-between gap-4 rounded-xl border border-brand-border bg-brand-soft/50 p-5 sm:p-6">
-                <div className="min-w-0">
-                  <h3 className="text-[17px] font-semibold tracking-tight">{t('steps.nextOutput')}</h3>
-                  <p className="mt-1 max-w-xl text-[14px] leading-relaxed text-muted-foreground">{t('steps.nextOutputHint')}</p>
-                </div>
-                <Button variant="primary" size="lg" onClick={() => goToStep('output')}>
-                  {t('steps.nextOutput')}
-                  <ArrowRight />
-                </Button>
-              </div>
-            </div>
-            <div className="view-pane output-view" hidden={view !== 'output'}>
-              <OutputPanel state={state} locale={locale} selectionId={state.selection.id} busy={busy}
-                onChanged={reloadCurrent} onError={setError} onToast={setToast} />
-            </div>
+      <div className="main-column flex min-w-0 flex-1 flex-col">
+        <DayHeader
+          date={date}
+          timezone={state.profile.timezone}
+          busy={busy}
+          reviewed={reviewed}
+          theme={resolved}
+          outputOpen={outputOpen}
+          sidebarHidden={!sidebarVisible}
+          compact={compact}
+          onChangeDate={(next) => { void changeDate(next); }}
+          onUndo={() => { void undo(); }}
+          onFinalize={() => { void finalize(); }}
+          onToggleTheme={() => changeTheme(resolved === 'dark' ? 'light' : 'dark')}
+          onToggleOutput={() => setOutputOpen((value) => !value)}
+          onShowSidebar={showSidebar}
+        />
+        {errorBanner}
+        <main className={cn('workspace min-h-0 flex-1 overflow-y-auto', busy && 'is-busy')} aria-busy={busy}>
+          <div className="mx-auto w-full max-w-[820px] px-4 pb-20 sm:px-7">
+            <DayTimeline
+              state={state}
+              selectedIds={selectedIds}
+              pinnedIds={pinnedIds}
+              colors={colors}
+              evidenceActivities={evidenceActivities}
+              filters={<WorkContextBar state={state} busy={busy} onFilterChange={changeWorkFilter} onChanged={reloadWork} onError={setError} onToast={setToast} />}
+            />
+            <ThreadPanel state={state} selectedIds={selectedIds} selectedParts={selectedParts} pinnedIds={pinnedIds} busy={busy}
+              onToggle={toggleThread} onTogglePart={togglePart} onDelete={(id) => { void deleteEvidence(id); }} />
+            <ActivityPanel state={state} selectedIds={selectedIds} date={date} busy={busy} colors={colors}
+              onChanged={reloadCurrent} onError={setError} onToast={setToast} />
           </div>
         </main>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden" aria-label={t('nav.primary')}>
-        <div className="grid grid-cols-3">
-          <button
-            type="button"
-            className={cn('flex flex-col items-center gap-1 px-2 py-2.5 text-[12px] font-medium transition-colors', view === 'review' ? 'text-brand' : 'text-muted-foreground')}
-            aria-current={view === 'review' ? 'page' : undefined}
-            onClick={() => setView('review')}
-          >
-            <ListChecks className="size-5" />
-            {t('nav.review')}
-          </button>
-          <button
-            type="button"
-            className={cn('flex flex-col items-center gap-1 px-2 py-2.5 text-[12px] font-medium transition-colors', view === 'output' ? 'text-brand' : 'text-muted-foreground')}
-            aria-current={view === 'output' ? 'page' : undefined}
-            onClick={() => setView('output')}
-          >
-            <FileText className="size-5" />
-            {t('nav.output')}
-          </button>
-          <button
-            type="button"
-            className="flex flex-col items-center gap-1 px-2 py-2.5 text-[12px] font-medium text-muted-foreground transition-colors"
-            onClick={(event) => openSettings(undefined, event.currentTarget)}
-          >
-            <Settings className="size-5" />
-            {t('nav.settings')}
-          </button>
-        </div>
-      </nav>
+      <div
+        className={cn('output-slot min-h-0', wide ? 'w-[400px] shrink-0 border-l border-border' : 'fixed inset-y-0 right-0 z-40 w-[min(420px,100vw)] border-l border-border shadow-pop animate-slide-in-right')}
+        hidden={!outputOpen}
+      >
+        <OutputPanel
+          state={state}
+          locale={locale}
+          selectionId={state.selection.id}
+          busy={busy}
+          className="h-full"
+          onClose={wide ? undefined : () => setOutputOpen(false)}
+          onChanged={reloadCurrent}
+          onError={setError}
+          onToast={setToast}
+        />
+      </div>
 
-      {toast && (
-        <div className="toast fixed bottom-20 left-1/2 z-[500] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border border-border bg-card px-4 py-3 text-[14px] font-medium text-foreground shadow-pop lg:bottom-6 lg:left-auto lg:right-6 lg:translate-x-0" role="status" aria-live="polite">
-          {toast}
-        </div>
-      )}
-
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        initialSection={settingsSection}
-        returnFocusTo={settingsTriggerRef.current}
-        state={state}
-        profiles={profiles}
-        profileId={profileId}
-        onProfileChange={(id) => { void openProfile(id); }}
-        locale={locale}
-        setLocale={changeLocale}
-        theme={theme}
-        setTheme={changeTheme}
-        settings={settings}
-        updateSettings={updateGlobalSettings}
-        onTimezoneChange={changeTimezone}
-        onChanged={reloadCurrent}
-        onPurged={async () => { await loadProfiles(); }}
-        onError={setError}
-        onToast={setToast}
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        actions={paletteActions}
+        days={dayList}
+        onSelectDate={(next) => { void changeDate(next); }}
       />
+      {toastNode}
     </div>
   );
 }

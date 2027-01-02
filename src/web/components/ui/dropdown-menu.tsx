@@ -18,7 +18,7 @@ export const DropdownMenuContent = forwardRef<
         ref={ref}
         sideOffset={sideOffset}
         collisionPadding={10}
-        className={cn('dd-pop z-[300] min-w-[190px] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-pop', className)}
+        className={cn('dd-pop z-[300] min-w-[180px] overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-pop', className)}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
@@ -33,7 +33,7 @@ export const DropdownMenuItem = forwardRef<
     <DropdownMenuPrimitive.Item
       ref={ref}
       className={cn(
-        'relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-2 text-[14px] outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-45 data-[highlighted]:bg-accent',
+        'relative flex select-none items-center gap-2 rounded-[5px] px-2 py-1.5 text-[13px] outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent [&_svg]:size-3.5',
         destructive && 'text-destructive data-[highlighted]:bg-destructive/10',
         className,
       )}
@@ -46,7 +46,7 @@ export const DropdownMenuLabel = forwardRef<
   ComponentRef<typeof DropdownMenuPrimitive.Label>,
   ComponentProps<typeof DropdownMenuPrimitive.Label>
 >(function DropdownMenuLabel({ className, ...props }, ref) {
-  return <DropdownMenuPrimitive.Label ref={ref} className={cn('px-2.5 py-1.5 text-[12px] font-medium uppercase tracking-wider text-muted-foreground', className)} {...props} />;
+  return <DropdownMenuPrimitive.Label ref={ref} className={cn('px-2 py-1 text-[12px] text-faint', className)} {...props} />;
 });
 
 export const DropdownMenuSeparator = forwardRef<
@@ -63,11 +63,11 @@ export const DropdownMenuCheckboxItem = forwardRef<
   return (
     <DropdownMenuPrimitive.CheckboxItem
       ref={ref}
-      className={cn('relative flex cursor-pointer select-none items-center rounded-lg py-2 pl-8 pr-2.5 text-[14px] outline-none data-[highlighted]:bg-accent', className)}
+      className={cn('relative flex select-none items-center rounded-[5px] py-1.5 pl-7 pr-2 text-[13px] outline-none data-[highlighted]:bg-accent', className)}
       {...props}
     >
-      <span className="absolute left-2.5 flex size-4 items-center justify-center">
-        <DropdownMenuPrimitive.ItemIndicator><Check className="size-4" /></DropdownMenuPrimitive.ItemIndicator>
+      <span className="absolute left-2 flex size-3.5 items-center justify-center">
+        <DropdownMenuPrimitive.ItemIndicator><Check className="size-3.5" /></DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
     </DropdownMenuPrimitive.CheckboxItem>

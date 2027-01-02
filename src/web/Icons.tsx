@@ -12,10 +12,11 @@ function IconBase({ children, ...props }: IconProps) {
 
 export function LogoMark(props: IconProps) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false" {...props}>
-      <rect x="2.5" y="4.5" width="12" height="4" rx="2" fill="currentColor" />
-      <rect x="9.5" y="15.5" width="12" height="4" rx="2" fill="currentColor" opacity="0.55" />
-      <path d="M8.5 9v6M15.5 9v6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity="0.5" />
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false" {...props}>
+      <rect width="20" height="20" rx="5" fill="currentColor" />
+      <rect x="4" y="5.5" width="12" height="2.4" rx="1.2" fill="var(--background)" />
+      <rect x="4" y="8.8" width="7.4" height="2.4" rx="1.2" fill="var(--background)" />
+      <rect x="4" y="12.1" width="9.8" height="2.4" rx="1.2" fill="var(--background)" />
     </svg>
   );
 }

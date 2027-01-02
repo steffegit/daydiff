@@ -11,7 +11,6 @@ import { DEMO_NOW, seedDemo } from '../src/demo/seed.js';
 import { JiraService } from '../src/integrations/jira-service.js';
 import { startMcpHttpServer } from '../src/mcp/http.js';
 import { createDaydiffMcpServer } from '../src/mcp/server.js';
-import { startMockJira, type MockJiraHandle } from '../mock/jira/server.mjs';
 import { cleanupTemp, fixturesRoot, makeService, tempDir, WORK_DATE } from './helpers.js';
 
 const CLI = resolve(process.cwd(), 'src/cli/main.ts');
@@ -61,21 +60,18 @@ async function connectStdioCli(home: string, cwd: string, args: string[] = ['mcp
   return { client, transport };
 }
 
-async function setupMcp(mockOptions: Parameters<typeof startMockJira>[0] = {}) {
-  const mock = await startMockJira(mockOptions);
-  cleanups.push(async () => { try { await mock.close(); } catch { /* closed */ } });
-  const env: NodeJS.ProcessEnv = { JIRA_BASE_URL: mock.url, JIRA_EMAIL: mock.options.email, JIRA_API_TOKEN: mock.options.token, JIRA_TIMEOUT_MS: '3000' };
+async function setupMcp() {
   const service = new DaydiffService({ clock: () => DEMO_NOW });
   cleanups.push(() => service.close());
   seedDemo(service, fixturesRoot(), { dbPath: ':memory:' });
-  const jira = new JiraService({ repo: service.repo, env });
+  const jira = new JiraService({ repo: service.repo });
   const server = createDaydiffMcpServer({ service, profileId: 'work', jira });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: 'daydiff-test-client', version: '1.0.0' });
   await client.connect(clientTransport);
   cleanups.push(() => client.close());
-  return { mock, env, service, jira, client };
+  return { service, jira, client };
 }
 
 function structured(result: Awaited<ReturnType<Client['callTool']>>): Record<string, unknown> {
@@ -89,19 +85,21 @@ describe('Daydiff MCP server tools', () => {
     const names = tools.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining([
       'daydiff_list_profiles', 'daydiff_sources', 'daydiff_list_work', 'daydiff_generate_report',
-      'daydiff_jira_status', 'daydiff_jira_lookup_issue', 'daydiff_jira_list_worklogs',
-      'daydiff_jira_list_deliveries', 'daydiff_prepare_jira_drafts', 'daydiff_jira_preflight',
-      'daydiff_jira_submit_approved', 'daydiff_jira_reconcile', 'daydiff_prepare_jira_correction',
+      'daydiff_prepare_jira_drafts', 'daydiff_jira_list_deliveries', 'daydiff_jira_ready_worklogs', 'daydiff_jira_mark_logged',
     ]));
+    expect(names.filter((name) => name.includes('jira')).sort()).toEqual([
+      'daydiff_jira_list_deliveries', 'daydiff_jira_mark_logged', 'daydiff_jira_ready_worklogs', 'daydiff_prepare_jira_drafts',
+    ]);
     for (const name of names) {
       expect(name).not.toMatch(/_(approve|reopen|discard|finalize|import|purge|delete)$/);
     }
     const listWork = tools.find((tool) => tool.name === 'daydiff_list_work');
     expect(listWork?.description).toMatch(/no raw transcript/i);
-    const submit = tools.find((tool) => tool.name === 'daydiff_jira_submit_approved');
-    expect(submit?.description).toMatch(/APPROVED by a human/i);
+    const ready = tools.find((tool) => tool.name === 'daydiff_jira_ready_worklogs');
+    expect(ready?.description).toMatch(/Jira MCP server/);
     const prepare = tools.find((tool) => tool.name === 'daydiff_prepare_jira_drafts');
-    expect(prepare?.description).toMatch(/human must approve/i);
+    expect(prepare?.description).toMatch(/human approves/i);
+    for (const tool of tools) expect(tool.annotations?.openWorldHint ?? false).toBe(false);
   });
 
   it('lists reviewed work without raw transcripts or paths and generates bilingual offline reports', async () => {
@@ -147,74 +145,39 @@ describe('Daydiff MCP server tools', () => {
     expect(allocation.content).not.toContain('Personal planning');
   });
 
-  it('prepares Jira drafts but cannot approve them; submits only after a human approves via local service', async () => {
-    const { client, mock, jira, service } = await setupMcp();
-    const verified = await jira.verifyConnection('work');
-    expect(verified.verified).toBe(true);
+  it('hands only human-approved worklogs to the agent and records when the agent logged them', async () => {
+    const { client, jira } = await setupMcp();
     const listed = structured(await client.callTool({ name: 'daydiff_list_work', arguments: { date: WORK_DATE } })) as { selectionId: string };
     const preparedResult = await client.callTool({ name: 'daydiff_prepare_jira_drafts', arguments: { selectionId: listed.selectionId, locale: 'en' } });
     expect(preparedResult.isError).not.toBe(true);
-    const prepared = structured(preparedResult) as { deliveries: Array<{ id: string; state: string; issueKey: string; payload: Record<string, unknown> }>; approvalRequired: boolean; sent: boolean };
+    const prepared = structured(preparedResult) as { deliveries: Array<{ id: string; state: string; issueKey: string }>; approvalRequired: boolean };
     expect(prepared.approvalRequired).toBe(true);
-    expect(prepared.sent).toBe(false);
     expect(prepared.deliveries.map((item) => item.issueKey).sort()).toEqual(['APP-42', 'OPS-17']);
     expect(prepared.deliveries.every((item) => item.state === 'DRAFT')).toBe(true);
-    expect(mock.state.requests.filter((item) => item.method === 'POST')).toHaveLength(0);
     const target = prepared.deliveries.find((item) => item.issueKey === 'APP-42')!;
 
-    const blocked = await client.callTool({ name: 'daydiff_jira_submit_approved', arguments: { deliveryId: target.id } });
-    expect(blocked.isError).toBe(true);
-    expect((structured(blocked).error as { code: string }).code).toBe('APPROVAL_REQUIRED');
-    expect(mock.state.requests.filter((item) => item.method === 'POST')).toHaveLength(0);
+    const nothingYet = structured(await client.callTool({ name: 'daydiff_jira_ready_worklogs', arguments: {} })) as { ready: unknown[] };
+    expect(nothingYet.ready).toHaveLength(0);
+    const early = await client.callTool({ name: 'daydiff_jira_mark_logged', arguments: { deliveryId: target.id } });
+    expect(early.isError).toBe(true);
+    expect((structured(early).error as { code: string }).code).toBe('APPROVAL_REQUIRED');
 
-    const preflight = structured(await client.callTool({ name: 'daydiff_jira_preflight', arguments: { deliveryId: target.id } })) as { preflight: { eligible: boolean; issue: { key: string; remainingEstimateSeconds: number } } };
-    expect(preflight.preflight.eligible).toBe(true);
-    expect(preflight.preflight.issue).toMatchObject({ key: 'APP-42', remainingEstimateSeconds: 28800 });
+    // Human approval happens outside MCP, in the local UI or CLI.
+    jira.approveDelivery('work', target.id, 'local-ui-user');
+    const ready = structured(await client.callTool({ name: 'daydiff_jira_ready_worklogs', arguments: {} })) as { ready: Array<{ deliveryId: string; worklog: Record<string, unknown> }> };
+    expect(ready.ready).toHaveLength(1);
+    expect(ready.ready[0]).toMatchObject({
+      deliveryId: target.id,
+      worklog: { issueKey: 'APP-42', started: '2027-01-08T07:00:00.000Z', timeSpent: '1h 30m', comment: 'Drafted the customer portal validation rules' },
+    });
 
-    // Human approval happens outside MCP, in the local UI/CLI service.
-    const approved = await jira.approveDelivery('work', target.id, 'local-ui-user');
-    expect(approved.state).toBe('APPROVED');
-    const submittedResult = await client.callTool({ name: 'daydiff_jira_submit_approved', arguments: { deliveryId: target.id } });
-    expect(submittedResult.isError).not.toBe(true);
-    const submitted = structured(submittedResult) as { sent: boolean; result: { outcome: string; delivery: { state: string; remoteId: string } } };
-    expect(submitted.sent).toBe(true);
-    expect(submitted.result.outcome).toBe('SUBMITTED');
-    expect(submitted.result.delivery).toMatchObject({ state: 'SUBMITTED', remoteId: '20001' });
-    expect(mock.state.requests.filter((item) => item.method === 'POST')).toHaveLength(1);
-    expect(mock.state.issues.get('APP-42')?.remainingEstimateSeconds).toBe(28800);
-
-    const reconciled = structured(await client.callTool({ name: 'daydiff_jira_reconcile', arguments: { deliveryId: target.id } })) as { posted: boolean; reconciliation: { outcome: string } };
-    expect(reconciled.posted).toBe(false);
-    expect(reconciled.reconciliation.outcome).toBe('NO_CHANGE');
-
-    const activity = service.repo.requireActivity(approved.activityId);
-    service.updateActivity('work', activity.id, { title: 'Drafted portal validation rules with checks' });
-    const correction = structured(await client.callTool({ name: 'daydiff_prepare_jira_correction', arguments: { deliveryId: target.id } })) as { delivery: { state: string; operation: string }; approvalRequired: boolean; sent: boolean };
-    expect(correction.delivery).toMatchObject({ state: 'DRAFT', operation: 'UPDATE' });
-    expect(correction.approvalRequired).toBe(true);
-    expect(correction.sent).toBe(false);
-    const blockedCorrection = await client.callTool({ name: 'daydiff_jira_submit_approved', arguments: { deliveryId: (correction.delivery as unknown as { id: string }).id } });
-    expect(blockedCorrection.isError).toBe(true);
-    expect((structured(blockedCorrection).error as { code: string }).code).toBe('APPROVAL_REQUIRED');
-    expect(mock.state.requests.filter((item) => item.method === 'PUT')).toHaveLength(0);
-  });
-
-  it('reports Jira status without credentials and returns structured errors when unconfigured', async () => {
-    const service = makeService(DEMO_NOW);
-    cleanups.push(() => service.close());
-    seedDemo(service, fixturesRoot(), { dbPath: ':memory:' });
-    const server = createDaydiffMcpServer({ service, profileId: 'work', env: {} });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client({ name: 'unconfigured-test', version: '1.0.0' });
-    await client.connect(clientTransport);
-    cleanups.push(() => client.close());
-    const status = structured(await client.callTool({ name: 'daydiff_jira_status', arguments: {} })) as { environmentConfigured: boolean; verified: boolean };
-    expect(status.environmentConfigured).toBe(false);
-    expect(status.verified).toBe(false);
-    const lookup = await client.callTool({ name: 'daydiff_jira_lookup_issue', arguments: { issueKey: 'APP-42' } });
-    expect(lookup.isError).toBe(true);
-    expect((structured(lookup).error as { code: string }).code).toBe('JIRA_NOT_CONFIGURED');
+    const logged = structured(await client.callTool({ name: 'daydiff_jira_mark_logged', arguments: { deliveryId: target.id, jiraWorklogId: '20001' } })) as { alreadyLogged: boolean; delivery: { state: string; remoteId: string } };
+    expect(logged.alreadyLogged).toBe(false);
+    expect(logged.delivery).toMatchObject({ state: 'SUBMITTED', remoteId: '20001' });
+    const after = structured(await client.callTool({ name: 'daydiff_jira_ready_worklogs', arguments: {} })) as { ready: unknown[] };
+    expect(after.ready).toHaveLength(0);
+    const again = structured(await client.callTool({ name: 'daydiff_jira_mark_logged', arguments: { deliveryId: target.id } })) as { alreadyLogged: boolean };
+    expect(again.alreadyLogged).toBe(true);
   });
 });
 
@@ -345,8 +308,6 @@ describe('MCP zero-config local setup', () => {
 
 describe('MCP transports', () => {
   it('serves Streamable HTTP with bearer auth, Host/Origin checks, and a working MCP client', async () => {
-    const mock: MockJiraHandle = await startMockJira();
-    cleanups.push(async () => { try { await mock.close(); } catch { /* closed */ } });
     const service = new DaydiffService({ clock: () => DEMO_NOW });
     cleanups.push(() => service.close());
     seedDemo(service, fixturesRoot(), { dbPath: ':memory:' });

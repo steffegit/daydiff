@@ -35,15 +35,3 @@ jobs:
             test-results/
           if-no-files-found: ignore
           retention-days: 14
-
-  docker-jira:
-    name: Docker synthetic Jira smoke
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run test:docker

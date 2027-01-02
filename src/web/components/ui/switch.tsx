@@ -9,12 +9,12 @@ export const Switch = forwardRef<HTMLButtonElement, ComponentProps<typeof Switch
     <SwitchPrimitive.Root
       ref={ref}
       className={cn(
-        'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-input transition-colors data-[state=checked]:bg-brand disabled:cursor-not-allowed disabled:opacity-45',
+        'peer inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full border border-transparent bg-input transition-colors data-[state=checked]:bg-brand disabled:cursor-not-allowed disabled:opacity-40',
         className,
       )}
       {...props}
     >
-      <SwitchPrimitive.Thumb className="pointer-events-none block size-5 translate-x-0.5 rounded-full bg-white shadow-sm transition-transform data-[state=checked]:translate-x-[22px]" />
+      <SwitchPrimitive.Thumb className="pointer-events-none block size-[14px] translate-x-[1px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.3)] transition-transform data-[state=checked]:translate-x-[13px]" />
     </SwitchPrimitive.Root>
   );
 });

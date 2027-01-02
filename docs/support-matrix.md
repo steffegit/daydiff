@@ -29,17 +29,16 @@
 | Platform tested | macOS arm64 | Linux x64 build in Docker; Windows/macOS x64/Linux arm64 CI not run locally; actual BSD OS not run |
 | Browser tested | Playwright Chromium 161.0.8219.4 (Playwright 1.66.1) | e2e |
 | MCP (Release B) | Official TypeScript SDK; stdio + token-protected Streamable HTTP; profile restriction; 13 safe tools | `tests/mcp.test.ts`, CLI stdio, HTTP bearer/Host/Origin tests |
-| Jira Cloud (Release B) | REST v3 myself/serverInfo/configuration/mypermissions/issue/worklogs/add/update; env-only credentials; approval/reconcile/correction journal | `tests/jira-integration.test.ts`, UI e2e against synthetic mock, Docker smoke |
-| Docker Jira mock (Release B) | Cloud-shaped synthetic REST v3 mock, `node:22-alpine` container, Compose healthcheck | `npm run test:docker` actually passed with Docker 29.10.2 / Compose v5.8.1 |
+| Jira worklogs | Local drafts, human approval, handoff to the agent's Jira MCP server, logged journal; Daydiff makes no Jira requests | `tests/jira-integration.test.ts`, `tests/mcp.test.ts`, UI e2e |
 | Network (Release A core) | No runtime network calls for offline templates/demo | Fetch spy, Playwright request observer |
-| Network (Release B opt-in) | Only explicit Jira commands/tools contact configured site; MCP HTTP is local/tunnel | Mock integration tests; no production calls |
+| Network | None from the core; MCP HTTP is local or behind your tunnel | E2E asserts no off-origin requests on the Jira page |
 
 ## Explicitly unsupported (still backlog after the first Release B slice)
 
-- Tempo, hosted/OAuth MCP relay, Jira issue creation/status changes/worklog deletion, multi-account Jira profiles, real Jira Cloud sandbox validation.
+- Tempo, hosted/OAuth MCP relay, corrections to worklogs already in Jira, end-to-end validation with a specific Jira MCP server.
 - ICS calendars with recurrence/exceptions; Google/Outlook/Teams/Slack/CRM integrations.
 - Cloud-only chats and local formats not listed above (T3 Code, Cursor, Muse, Kiro, Antigravity/Gemini and Grok are detection-only with manual text/CSV import fallback). Live vendor installations were not validated; OpenCode/Copilot/Pi readers were verified against sanitized synthetic fixtures only.
 - Native Electron BSD builds (portable Node-based POSIX/BSD tarball is provided instead); code signing/notarization (builds are intentionally unsigned).
 - Hosted service, shared project register, authenticated finance approval, period locks, accounting export mappings.
 - Encryption at rest, automatic backups, payroll, invoicing, billing, idle monitoring, rankings, keystroke logging, desktop screenshots, automatic accounting entries, silent submissions.
-- Release B/C items not listed above remain backlog only and are not represented as connected or partially live. The Docker Jira mock is synthetic test infrastructure, not a live Jira connection.
+- Release B/C items not listed above remain backlog only and are not represented as connected or partially live.

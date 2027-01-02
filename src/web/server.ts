@@ -4,7 +4,6 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Audience, Locale, OutputFormat, ProfileKind, ProviderId, SourceType, WorkMode } from '../contracts.js';
 import { DaydiffService } from '../app/service.js';
-import { JiraApiError } from '../integrations/jira-client.js';
 import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
 import { sessionToken } from '../util/id.js';
 
@@ -18,12 +17,8 @@ class HttpError extends Error {
 }
 
 function jiraErrorStatus(code: string): number {
-  if (code === 'JIRA_NOT_CONFIGURED') return 503;
-  if (code === 'JIRA_NOT_VERIFIED' || code === 'PREFLIGHT_FAILED' || code === 'APPROVAL_REQUIRED' || code === 'RECONCILE_REQUIRED' || code === 'INVALID_STATE' || code === 'NO_CHANGES' || code === 'ACCOUNT_MISMATCH' || code === 'JIRA_SITE_CHANGED') return 409;
-  if (code === 'NOT_FOUND' || code === 'DELIVERY_NOT_FOUND' || code === 'ISSUE_NOT_FOUND') return 404;
-  if (code === 'TIMEOUT' || code === 'NETWORK' || code === 'SERVER_ERROR') return 504;
-  if (code === 'RATE_LIMITED') return 429;
-  if (code === 'AUTH_EXPIRED' || code === 'PERMISSION_DENIED' || code === 'VALIDATION') return 422;
+  if (code === 'APPROVAL_REQUIRED' || code === 'INVALID_STATE' || code === 'DRAFT_NOT_READY') return 409;
+  if (code === 'DELIVERY_NOT_FOUND') return 404;
   return 400;
 }
 
@@ -135,7 +130,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         const message = error instanceof Error ? error.message : 'Unknown error';
         const status = error instanceof HttpError
           ? error.status
-          : error instanceof JiraWorkflowError || error instanceof JiraApiError
+          : error instanceof JiraWorkflowError
             ? jiraErrorStatus(error.code)
             : errorStatus(message);
         process.stderr.write(`[daydiff] ${method} ${url.pathname}: ${message}\n`);
@@ -410,6 +405,13 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
       return { source: service.resolveEvidence(text(query.get('profileId'), 'profileId'), evidenceId) };
     }
   }
+  if (method === 'GET' && path === '/api/days') {
+    const from = query.get('from') ?? undefined;
+    const to = query.get('to') ?? undefined;
+    const valid = (value: string | undefined): boolean => value === undefined || /^\d{4}-\d{2}-\d{2}$/.test(value);
+    if (!valid(from) || !valid(to)) throw new HttpError(400, 'from and to must be YYYY-MM-DD dates');
+    return service.daySummaries(text(query.get('profileId'), 'profileId'), from, to);
+  }
   if (method === 'GET' && path === '/api/report/latest') {
     const profileId = text(query.get('profileId'), 'profileId');
     const audience = text(query.get('audience'), 'audience') as Audience;
@@ -486,54 +488,27 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
   if (path.startsWith('/api/jira/')) {
     const jira = new JiraService({ repo: service.repo });
     const profileIdFrom = (body?: Record<string, unknown>): string => text(body?.profileId ?? query.get('profileId'), 'profileId');
-    if (method === 'GET' && path === '/api/jira/status') return jira.connectionStatus(text(query.get('profileId'), 'profileId'));
     if (method === 'GET' && path === '/api/jira/deliveries') return { schemaVersion: '1.0.0', deliveries: jira.listDeliveries(text(query.get('profileId'), 'profileId'), (query.get('state') as never) ?? undefined) };
+    if (method === 'GET' && path === '/api/jira/ready') return jira.readyWorklogs(text(query.get('profileId'), 'profileId'));
     if (method === 'GET' && path === '/api/jira/events') {
       return { events: jira.listEvents(text(query.get('profileId'), 'profileId'), text(query.get('deliveryId'), 'deliveryId')) };
-    }
-    if (method === 'POST' && path === '/api/jira/verify') {
-      const body = await readJson(request);
-      return jira.verifyConnection(profileIdFrom(body));
-    }
-    if (method === 'POST' && path === '/api/jira/lookup') {
-      const body = await readJson(request);
-      return { schemaVersion: '1.0.0', issue: await jira.lookupIssue(profileIdFrom(body), text(body.issueKey, 'issueKey')) };
-    }
-    if (method === 'POST' && path === '/api/jira/worklogs') {
-      const body = await readJson(request);
-      return { schemaVersion: '1.0.0', worklogs: await jira.listRemoteWorklogs(profileIdFrom(body), text(body.issueKey, 'issueKey')) };
     }
     if (method === 'POST' && path === '/api/jira/proposals') {
       const body = await readJson(request);
       return { schemaVersion: '1.0.0', ...jira.createProposals(profileIdFrom(body), text(body.selectionId, 'selectionId'), (body.locale as Locale | undefined) ?? undefined) };
     }
-    if (method === 'POST' && path === '/api/jira/preflight') {
-      const body = await readJson(request);
-      return { schemaVersion: '1.0.0', preflight: await jira.preflightDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId')) };
-    }
     if (method === 'POST' && path === '/api/jira/approve') {
       const body = await readJson(request);
-      return { schemaVersion: '1.0.0', delivery: await jira.approveDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), 'local-ui-user') };
+      return { schemaVersion: '1.0.0', delivery: jira.approveDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), 'local-ui-user') };
     }
-    if (method === 'POST' && path === '/api/jira/submit') {
+    if (method === 'POST' && path === '/api/jira/mark-logged') {
       const body = await readJson(request);
-      return { schemaVersion: '1.0.0', ...(await jira.submitDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'))) };
-    }
-    if (method === 'POST' && path === '/api/jira/reconcile') {
-      const body = await readJson(request);
-      return { schemaVersion: '1.0.0', ...(await jira.reconcileDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), { linkExisting: body.linkExisting === true })) };
-    }
-    if (method === 'POST' && path === '/api/jira/reopen') {
-      const body = await readJson(request);
-      return { schemaVersion: '1.0.0', delivery: jira.reopenDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId')) };
+      const jiraWorklogId = typeof body.jiraWorklogId === 'string' ? body.jiraWorklogId : null;
+      return { schemaVersion: '1.0.0', ...jira.markLogged(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), { jiraWorklogId, reportedBy: 'local-ui-user' }) };
     }
     if (method === 'POST' && path === '/api/jira/discard') {
       const body = await readJson(request);
       return { schemaVersion: '1.0.0', delivery: jira.discardDelivery(profileIdFrom(body), text(body.deliveryId, 'deliveryId')) };
-    }
-    if (method === 'POST' && path === '/api/jira/correction') {
-      const body = await readJson(request);
-      return { schemaVersion: '1.0.0', delivery: jira.createCorrection(profileIdFrom(body), text(body.deliveryId, 'deliveryId'), (body.locale as Locale | undefined) ?? undefined) };
     }
     throw new HttpError(404, 'Jira API route not found');
   }

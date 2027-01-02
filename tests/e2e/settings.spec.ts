@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
-const ROUTE = '/?token=e2e-token&profile=work&demo=1';
+const ROUTE = '/?token=e2e-token&profile=work&demo=1&date=2027-01-08';
 const HEADERS = { 'X-Daydiff-Token': 'e2e-token' };
 
 async function getSettings(page: Page): Promise<Record<string, unknown>> {
@@ -19,11 +19,11 @@ async function getState(page: Page): Promise<{ profile: { locale: string; timezo
   });
 }
 
-async function openSettings(page: Page): Promise<ReturnType<Page['getByRole']>> {
-  await page.locator('.side-nav').getByRole('button', { name: 'Settings' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  return dialog;
+async function openSettings(page: Page): Promise<Locator> {
+  await page.locator('.settings-button').click();
+  const settings = page.locator('.settings-page');
+  await expect(settings).toBeVisible();
+  return settings;
 }
 
 test.beforeEach(async ({ request }) => {
@@ -40,42 +40,50 @@ test.beforeEach(async ({ request }) => {
   });
 });
 
-test('settings dialog opens, navigates, traps focus and closes with Escape', async ({ page }) => {
+test('settings page opens from the sidebar and the keyboard, navigates sections and returns with Escape', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  const settingsButton = page.locator('.side-nav').getByRole('button', { name: 'Settings' });
+  const settingsButton = page.locator('.settings-button');
   await settingsButton.click();
-  const dialog = page.getByRole('dialog', { name: 'Settings' });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: 'Appearance & language' })).toBeVisible();
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true);
+  const settings = page.getByRole('region', { name: 'Settings' });
+  await expect(settings).toBeVisible();
+  await expect(page.locator('.day-header')).toBeHidden();
+  await expect(settings.getByRole('heading', { name: 'Appearance & language' })).toBeVisible();
+  await expect(settings.getByRole('tab', { name: 'Appearance & language' })).toBeFocused();
 
   const sectionNames = [
     'Appearance & language', 'Providers', 'Clients & projects', 'Sources',
     'Policy', 'Jira', 'Retention & storage', 'Advanced',
   ];
   for (const name of sectionNames) {
-    await expect(dialog.getByRole('tab', { name })).toBeVisible();
+    await expect(settings.getByRole('tab', { name })).toBeVisible();
   }
 
-  await dialog.getByRole('tab', { name: 'Sources' }).click();
-  await expect(dialog.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
-  await expect(dialog).toContainText('Connected sources');
+  await settings.getByRole('tab', { name: 'Sources' }).click();
+  await expect(settings.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
+  await expect(settings).toContainText('Connected sources');
 
-  await dialog.getByRole('tab', { name: 'Providers' }).click();
-  await expect(dialog.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible();
+  // Arrow keys move between sections like a native sidebar.
+  await page.keyboard.press('ArrowDown');
+  await expect(settings.getByRole('heading', { name: 'Clients & projects', exact: true })).toBeVisible();
 
-  for (let index = 0; index < 10; index += 1) await page.keyboard.press('Tab');
-  expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(true);
-
+  // Escape inside an open menu closes only the menu; the next Escape leaves settings.
+  await settings.getByRole('tab', { name: 'Appearance & language' }).click();
+  await settings.getByRole('combobox', { name: 'Timezone' }).click();
+  await expect(page.getByRole('listbox')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('listbox')).toBeHidden();
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
   await expect(settingsButton).toBeFocused();
 
-  await settingsButton.click();
-  const reopened = page.getByRole('dialog', { name: 'Settings' });
-  await reopened.getByRole('button', { name: 'Close' }).click();
-  await expect(reopened).toBeHidden();
+  // Cmd/Ctrl+, toggles settings; "Back to days" also returns.
+  await page.keyboard.press('ControlOrMeta+,');
+  await expect(settings).toBeVisible();
+  await settings.getByRole('button', { name: /Back to days/ }).click();
+  await expect(settings).toBeHidden();
+  await expect(page.locator('.activity-card')).toHaveCount(3);
 });
 
 test('general settings change theme, language and timezone, persist through the API and survive reload', async ({ page }) => {
@@ -93,8 +101,8 @@ test('general settings change theme, language and timezone, persist through the 
 
   await dialog.getByTestId('settings-language-select').click();
   await page.getByRole('option', { name: 'Română' }).click();
-  await expect(page.locator('.side-nav')).toContainText('Setări');
   await expect(dialog.getByRole('heading', { name: 'Aspect și limbă' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Înapoi la zile/ })).toBeVisible();
   await expect.poll(async () => (await getSettings(page)).locale).toBe('ro');
   await expect.poll(async () => (await getState(page)).profile.locale).toBe('ro');
   expect(await getSettings(page)).toMatchObject({ locale: 'ro', theme: 'light', timezone: 'Europe/London' });
@@ -103,8 +111,8 @@ test('general settings change theme, language and timezone, persist through the 
   await expect(dialog).toBeHidden();
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.locator('.side-nav')).toContainText('Setări');
-  await expect(page.locator('.side-nav')).toContainText('Revizuire');
+  await expect(page.locator('.app-sidebar')).toContainText('Setări');
+  await expect(page.locator('.app-sidebar')).toContainText('Zile');
 });
 
 test('settings sections show providers, clients, policy, Jira, retention cutoff preference and advanced diagnostics', async ({ page }) => {
@@ -127,8 +135,8 @@ test('settings sections show providers, clients, policy, Jira, retention cutoff 
   await expect(dialog).toContainText(/Active policy|No policy/);
 
   await dialog.getByRole('tab', { name: 'Jira' }).click();
-  await expect(dialog).toContainText('Connection');
-  await expect(dialog).toContainText('Prepare drafts from current selection');
+  await expect(dialog).toContainText('How it works');
+  await expect(dialog.getByRole('button', { name: /^Prepare drafts for/ })).toBeVisible();
 
   await dialog.getByRole('tab', { name: 'Retention & storage' }).click();
   await expect(dialog).toContainText('Storage overview');
@@ -146,6 +154,6 @@ test('settings sections show providers, clients, policy, Jira, retention cutoff 
   await expect(dialog).toContainText('2026-03-01T00:00:00.000Z');
   await expect(dialog).toContainText('Data format version');
 
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await dialog.getByRole('button', { name: /Back to days/ }).click();
   await expect(dialog).toBeHidden();
 });

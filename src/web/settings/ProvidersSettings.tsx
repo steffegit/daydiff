@@ -1,4 +1,4 @@
-import { FolderInput, ShieldCheck, Trash2 } from 'lucide-react';
+import { ChevronDown, FolderInput, ShieldCheck, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   ProviderPreview, ProviderStatus, ReviewExclusionKind, ReviewState,
@@ -12,6 +12,8 @@ import { Button } from '../components/ui/button.js';
 import { Checkbox } from '../components/ui/checkbox.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
+import { Switch } from '../components/ui/switch.js';
+import { cn } from '../components/ui/utils.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select.js';
 import { ProviderIcon } from '../ProviderIcons.js';
 import { useI18n, type TranslationKey } from '../i18n.js';
@@ -37,6 +39,7 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
   const [consents, setConsents] = useState<Record<string, boolean>>({});
   const [previews, setPreviews] = useState<Record<string, ProviderPreview | undefined>>({});
   const [locators, setLocators] = useState<Record<string, string>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const [exclusionKind, setExclusionKind] = useState<ReviewExclusionKind>('project');
   const [exclusionValue, setExclusionValue] = useState('');
   const [exclusionsBusy, setExclusionsBusy] = useState(false);
@@ -146,149 +149,166 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
 
   return (
     <div className="providers-settings space-y-6">
-      <p className="text-[14px] leading-relaxed text-muted-foreground">{t('modal.providersNote')}</p>
+      <p className="text-[13px] leading-relaxed text-muted-foreground">{t('modal.providersNote')}</p>
 
-      {!providers && <p className="text-[13.5px] text-muted-foreground">{t('loading.reading')}</p>}
-      <div className="provider-grid grid gap-3">
+      {!providers && <p className="text-[13px] text-muted-foreground">{t('loading.reading')}</p>}
+      <div className="provider-grid divide-y divide-border rounded-lg border border-border bg-card">
         {(providers ?? []).map((provider) => {
           const detectionOnly = provider.reader.status === 'detection-only';
           const locator = locatorFor(provider);
           const previewResult = previews[provider.id];
           const cardBusy = busy.endsWith(`:${provider.id}`);
           const sourceErrors = provider.sources.filter((source) => source.lastError);
+          const isOpen = Boolean(open[provider.id]);
           return (
-            <article key={provider.id} className={`provider-card flex flex-col rounded-xl border bg-background/40 p-4 ${provider.enabled ? 'is-enabled border-brand-border' : 'border-border'}`}>
-              <div className="provider-card-head flex items-start gap-3">
-                <span className={`provider-icon flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card provider-icon-${provider.brandIconKey}`}>
-                  <ProviderIcon providerId={provider.brandIconKey} size={22} />
+            <article key={provider.id} className={cn('provider-card', provider.enabled && 'is-enabled')}>
+              <div className="provider-card-head flex items-center gap-3 px-4 py-3">
+                <span className={`provider-icon flex size-5 shrink-0 items-center justify-center provider-icon-${provider.brandIconKey}`}>
+                  <ProviderIcon providerId={provider.brandIconKey} size={18} />
                 </span>
                 <div className="provider-card-title min-w-0 flex-1">
-                  <strong className="block text-[15px] font-semibold">{provider.label}</strong>
-                  <span className="mt-0.5 block text-[13px] leading-relaxed text-muted-foreground">{provider.description}</span>
-                </div>
-                <Badge variant={provider.available ? 'success' : 'neutral'} className="shrink-0">
-                  {provider.available ? t('providers.available') : t('providers.notFound')}
-                </Badge>
-              </div>
-
-              <div className="provider-tags mt-3 flex flex-wrap items-center gap-1.5">
-                <Badge variant={detectionOnly ? 'neutral' : 'brand'}>{detectionOnly ? t('providers.detectionOnly') : t('providers.localReader')}</Badge>
-                {provider.enabled && <Badge variant="success">{t('providers.enabled')}</Badge>}
-                {provider.consented && <Badge variant="success">{t('providers.consentSaved')}</Badge>}
-                {provider.reader.parserVersion && <span className="text-[12px] text-muted-foreground">{t('providers.parserVersion', { version: provider.reader.parserVersion })}</span>}
-                {provider.sources.length > 0 && <span className="text-[12px] text-muted-foreground">{t('providers.sourceConnected', { count: provider.sources.length })}</span>}
-              </div>
-
-              <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{provider.reader.summary}</p>
-              <p className="mt-1 text-[12.5px] text-muted-foreground">{t('providers.cloudUnavailable')}</p>
-
-              <div className="provider-access mt-3 rounded-lg border border-border bg-card px-3.5 py-3">
-                <strong className="block text-[13px] font-semibold">{t('providers.whatReaderAccesses')}</strong>
-                <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{provider.reader.whatWouldBeRead}</p>
-              </div>
-
-              <div className="provider-locations mt-3 grid gap-2">
-                <strong className="text-[13px] font-semibold">{t('providers.candidateLocations')}</strong>
-                {provider.candidates.length === 0 && <p className="text-[13px] text-muted-foreground">{t('providers.noCandidates')}</p>}
-                {provider.candidates.map((candidate) => (
-                  <button
-                    key={candidate.id}
-                    type="button"
-                    className={`provider-location flex w-full items-start justify-between gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors ${locator === candidate.path ? 'is-selected border-brand-border bg-brand-soft' : 'border-border bg-card hover:border-input hover:bg-accent'}`}
-                    onClick={() => setLocators((current) => ({ ...current, [provider.id]: candidate.path }))}
-                    title={t('providers.useLocation')}
-                  >
-                    <span className="provider-location-path min-w-0 flex-1">
-                      <code className="block break-all font-mono text-[11.5px] text-secondary-foreground">{candidate.path}</code>
-                      <span className="mt-0.5 block text-[12px] text-muted-foreground">{candidate.label}{locator === candidate.path ? ` · ${t('providers.selectedLocation')}` : ''}</span>
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    <strong className="font-medium">{provider.label}</strong>
+                    <span className={cn('text-[12px]', provider.available ? 'text-muted-foreground' : 'text-faint')}>
+                      {provider.available ? t('providers.available') : t('providers.notFound')}
                     </span>
-                    <span className="provider-location-badges flex shrink-0 flex-wrap justify-end gap-1">
-                      <Badge variant={candidate.available ? 'success' : 'neutral'}>{candidate.available ? t('providers.available') : t('providers.notFound')}</Badge>
-                      <Badge variant={candidate.authorized ? 'success' : 'warning'}>{candidate.authorized ? t('providers.authorized') : t('providers.notAuthorized')}</Badge>
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="provider-actions mt-4 grid gap-2.5 border-t border-border pt-3">
-                <div className="provider-action-row flex flex-wrap items-center gap-2">
-                  <Button variant={provider.enabled ? 'secondary' : 'primary'} size="sm" disabled={cardBusy} onClick={() => { void toggleProvider(provider); }}>
-                    {provider.enabled ? t('providers.disable') : t('providers.enable')}
-                  </Button>
-                </div>
-
-                {detectionOnly ? (
-                  <div className="provider-manual rounded-lg border border-border bg-card px-3.5 py-3">
-                    <strong className="text-[13.5px] font-semibold">{t('providers.manualFallback')}</strong>
-                    <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{provider.reader.manualImport}</p>
-                    {onOpenManualImport && (
-                      <Button variant="secondary" size="sm" className="mt-2.5" onClick={onOpenManualImport}>
-                        <FolderInput />
-                        {t('providers.manualImportAction')}
-                      </Button>
-                    )}
                   </div>
-                ) : (
-                  <>
-                    <div className="provider-action-row flex flex-wrap items-center gap-2">
-                      <Button variant="secondary" size="sm" disabled={cardBusy} onClick={() => { void preview(provider); }}>
-                        <ShieldCheck />
-                        {t('providers.previewAccess')}
-                      </Button>
-                    </div>
-                    <div className="flex items-start gap-2.5">
-                      <Checkbox
-                        id={`provider-consent-${provider.id}`}
-                        aria-label={t('providers.consentCheckbox')}
-                        checked={Boolean(consents[provider.id])}
-                        onCheckedChange={(value) => setConsents((current) => ({ ...current, [provider.id]: value === true }))}
-                        className="mt-0.5"
-                      />
-                      <Label htmlFor={`provider-consent-${provider.id}`} className="cursor-pointer text-[13px] font-normal leading-relaxed text-secondary-foreground">
-                        {t('providers.consentCheckbox')}
-                      </Label>
-                    </div>
-                    <div className="provider-action-row flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={cardBusy || !consents[provider.id] || !provider.available}
-                        onClick={() => { void runImport(provider); }}
-                      >
-                        {t('providers.importWithConsent')}
-                      </Button>
-                    </div>
-                    {previewResult && (
-                      <div className="preview-access rounded-lg border border-border bg-card px-3.5 py-3 text-[13px]">
-                        <strong className={previewResult.available ? 'text-success' : 'text-warning'}>
-                          {previewResult.available ? t('providers.previewReadable') : t('providers.previewUnavailable')} — {previewResult.summary}
-                        </strong>
-                        <p className="mt-1.5 text-muted-foreground">{t('providers.wouldAccess')}</p>
-                        <ul className="mt-1 space-y-1 pl-5 text-[12px] text-muted-foreground">
-                          {previewResult.wouldAccess.map((path) => <li key={path}><code className="break-all font-mono">{path}</code></li>)}
-                        </ul>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {sourceErrors.map((source) => (
-                  <p key={source.id} className="error-inline text-[13px] text-destructive">{source.lastError}</p>
-                ))}
+                  <span className="block truncate text-[12px] text-muted-foreground">{provider.description}</span>
+                </div>
+                <span className="hidden shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground sm:flex">
+                  {provider.sources.length > 0 && <span>{t('providers.sourceConnected', { count: provider.sources.length })}</span>}
+                </span>
+                <Switch
+                  checked={provider.enabled}
+                  disabled={cardBusy}
+                  aria-label={provider.enabled ? t('providers.disable') : t('providers.enable')}
+                  onCheckedChange={() => { void toggleProvider(provider); }}
+                />
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  aria-expanded={isOpen}
+                  aria-label={t('providers.details', { provider: provider.label })}
+                  onClick={() => setOpen((current) => ({ ...current, [provider.id]: !isOpen }))}
+                >
+                  <ChevronDown className={cn('transition-transform', isOpen && 'rotate-180')} />
+                </Button>
               </div>
+              {sourceErrors.map((source) => (
+                <p key={source.id} className="error-inline px-4 pb-2 pl-12 text-[12.5px] text-destructive">{source.lastError}</p>
+              ))}
+
+              {isOpen && (
+                <div className="provider-details grid gap-3 border-t border-border px-4 py-3 pl-12">
+                  <div className="provider-tags flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+                    <span>{detectionOnly ? t('providers.detectionOnly') : t('providers.localReader')}</span>
+                    {provider.consented && <span className="text-success">{t('providers.consentSaved')}</span>}
+                    {provider.reader.parserVersion && <span>{t('providers.parserVersion', { version: provider.reader.parserVersion })}</span>}
+                  </div>
+                  <div className="provider-access">
+                    <p className="leading-relaxed text-secondary-foreground">{provider.reader.summary}</p>
+                    <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
+                      <span className="text-secondary-foreground">{t('providers.whatReaderAccesses')}:</span> {provider.reader.whatWouldBeRead}
+                    </p>
+                    <p className="mt-0.5 text-[12.5px] text-muted-foreground">{t('providers.cloudUnavailable')}</p>
+                  </div>
+
+                  <div className="provider-locations grid gap-1">
+                    <span className="text-[12px] text-muted-foreground">{t('providers.candidateLocations')}</span>
+                    {provider.candidates.length === 0 && <p className="text-[12.5px] text-faint">{t('providers.noCandidates')}</p>}
+                    {provider.candidates.map((candidate) => (
+                      <button
+                        key={candidate.id}
+                        type="button"
+                        className={cn(
+                          'provider-location flex w-full items-center gap-2.5 rounded-md border px-2.5 py-1.5 text-left transition-colors',
+                          locator === candidate.path ? 'is-selected border-ring' : 'border-border hover:bg-accent',
+                        )}
+                        onClick={() => setLocators((current) => ({ ...current, [provider.id]: candidate.path }))}
+                        title={t('providers.useLocation')}
+                        aria-pressed={locator === candidate.path}
+                      >
+                        <span className={cn('size-3 shrink-0 rounded-full border', locator === candidate.path ? 'border-[4px] border-brand' : 'border-input')} aria-hidden="true" />
+                        <span className="provider-location-path min-w-0 flex-1">
+                          <code className="block break-all font-mono text-[11.5px] text-secondary-foreground">{candidate.path}</code>
+                          <span className="block text-[11.5px] text-muted-foreground">{candidate.label}</span>
+                        </span>
+                        <span className="provider-location-badges flex shrink-0 flex-col items-end text-[11.5px]">
+                          <span className={candidate.available ? 'text-muted-foreground' : 'text-faint'}>{candidate.available ? t('providers.available') : t('providers.notFound')}</span>
+                          <span className={candidate.authorized ? 'text-success' : 'text-warning'}>{candidate.authorized ? t('providers.authorized') : t('providers.notAuthorized')}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {detectionOnly ? (
+                    <div className="provider-manual">
+                      <p className="text-[12.5px] leading-relaxed text-muted-foreground">
+                        <span className="text-secondary-foreground">{t('providers.manualFallback')}:</span> {provider.reader.manualImport}
+                      </p>
+                      {onOpenManualImport && (
+                        <Button variant="secondary" size="sm" className="mt-2" onClick={onOpenManualImport}>
+                          <FolderInput />
+                          {t('providers.manualImportAction')}
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="provider-actions grid gap-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <Checkbox
+                          id={`provider-consent-${provider.id}`}
+                          aria-label={t('providers.consentCheckbox')}
+                          checked={Boolean(consents[provider.id])}
+                          onCheckedChange={(value) => setConsents((current) => ({ ...current, [provider.id]: value === true }))}
+                          className="mt-0.5"
+                        />
+                        <Label htmlFor={`provider-consent-${provider.id}`} className="cursor-pointer text-[13px] font-normal leading-relaxed text-secondary-foreground">
+                          {t('providers.consentCheckbox')}
+                        </Label>
+                      </div>
+                      <div className="provider-action-row flex flex-wrap items-center gap-2">
+                        <Button variant="secondary" size="sm" disabled={cardBusy} onClick={() => { void preview(provider); }}>
+                          <ShieldCheck />
+                          {t('providers.previewAccess')}
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={cardBusy || !consents[provider.id] || !provider.available}
+                          onClick={() => { void runImport(provider); }}
+                        >
+                          {t('providers.importWithConsent')}
+                        </Button>
+                      </div>
+                      {previewResult && (
+                        <div className="preview-access rounded-md border border-border px-3 py-2 text-[12.5px]">
+                          <strong className={cn('font-medium', previewResult.available ? 'text-success' : 'text-warning')}>
+                            {previewResult.available ? t('providers.previewReadable') : t('providers.previewUnavailable')}: {previewResult.summary}
+                          </strong>
+                          <p className="mt-1 text-muted-foreground">{t('providers.wouldAccess')}</p>
+                          <ul className="mt-0.5 space-y-0.5 pl-4 text-[12px] text-muted-foreground">
+                            {previewResult.wouldAccess.map((path) => <li key={path}><code className="break-all font-mono">{path}</code></li>)}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </article>
           );
         })}
       </div>
 
-      <section className="provider-exclusions rounded-xl border border-border bg-background/40 p-4 sm:p-5" aria-labelledby="provider-exclusions-title">
-        <h3 id="provider-exclusions-title" className="text-[15px] font-semibold">{t('providers.exclusionsTitle')}</h3>
-        <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('providers.exclusionsNote')}</p>
+      <section className="provider-exclusions rounded-lg border border-border bg-card p-4" aria-labelledby="provider-exclusions-title">
+        <h3 id="provider-exclusions-title" className="text-[13px] font-semibold">{t('providers.exclusionsTitle')}</h3>
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('providers.exclusionsNote')}</p>
         <form
           className="provider-exclusion-form mt-4 grid gap-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)_auto] sm:items-end"
           onSubmit={(event) => { event.preventDefault(); void addExclusion(); }}
         >
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="provider-exclusion-kind">{t('providers.exclusionKind')}</Label>
             <Select value={exclusionKind} onValueChange={(value) => setExclusionKind(value as ReviewExclusionKind)}>
               <SelectTrigger id="provider-exclusion-kind" aria-label={t('providers.exclusionKind')}>
@@ -301,7 +321,7 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
               </SelectContent>
             </Select>
           </div>
-          <div className="grid gap-2">
+          <div className="grid gap-1.5">
             <Label htmlFor="provider-exclusion-value">{t('providers.exclusionValue')}</Label>
             <Input
               id="provider-exclusion-value"
@@ -333,9 +353,9 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
         <strong className="provider-exclusions-heading mt-4 block text-[13px] font-semibold text-secondary-foreground">{t('providers.currentExclusions')}</strong>
         {exclusions.length === 0 && <p className="mt-1 text-[13px] text-muted-foreground">{t('providers.noExclusions')}</p>}
         {exclusions.length > 0 && (
-          <div className="provider-exclusion-list mt-2 space-y-2">
+          <div className="provider-exclusion-list mt-2 divide-y divide-border rounded-md border border-border">
             {exclusions.map((exclusion) => (
-              <div key={exclusion.id} className="provider-exclusion-row flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-[13.5px]">
+              <div key={exclusion.id} className="provider-exclusion-row flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
                 <span className="flex flex-wrap items-center gap-2">
                   <Badge variant="warning">{t(`providers.exclusionKind.${exclusion.kind}` as TranslationKey)}</Badge>
                   <code className="break-all font-mono text-[12px]">{exclusion.value}</code>

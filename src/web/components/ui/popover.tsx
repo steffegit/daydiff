@@ -19,7 +19,7 @@ export const PopoverContent = forwardRef<
         sideOffset={sideOffset}
         collisionPadding={10}
         className={cn(
-          'dd-pop z-[250] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-pop outline-none',
+          'dd-pop z-[250] rounded-lg bg-popover p-2 text-popover-foreground shadow-pop outline-none',
           className,
         )}
         {...props}
