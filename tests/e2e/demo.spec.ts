@@ -1,16 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-const ROUTE = '/?token=e2e-token&profile=work&demo=1';
-
-async function clickNav(page: Page, name: RegExp): Promise<void> {
-  await page.locator('.side-nav:visible, nav.fixed:visible').first().waitFor();
-  const side = page.locator('.side-nav').getByRole('button', { name });
-  if (await side.isVisible()) {
-    await side.click();
-    return;
-  }
-  await page.locator('nav.fixed').getByRole('button', { name }).click();
-}
+const ROUTE = '/?token=e2e-token&profile=work&demo=1&date=2027-01-08';
 
 function todayLabelInBucharest(): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -19,29 +9,38 @@ function todayLabelInBucharest(): string {
   const get = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
   const date = new Date(Date.UTC(Number(get('year')), Number(get('month')) - 1, Number(get('day'))));
   return new Intl.DateTimeFormat('en-GB', {
-    weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   }).format(date);
 }
 
-async function openOutput(page: Page): Promise<void> {
-  await clickNav(page, /^Output/);
-  await expect(page.locator('.output-panel')).toBeVisible();
+async function openOutput(page: Page): Promise<Locator> {
+  const panel = page.locator('.output-panel');
+  await page.locator('.day-header').waitFor();
+  if (!(await panel.isVisible())) await page.locator('.output-toggle').click();
+  await expect(panel).toBeVisible();
+  return panel;
 }
 
-async function openReview(page: Page): Promise<void> {
-  await clickNav(page, /^Review/);
-  await expect(page.locator('.activities-panel')).toBeVisible();
+async function chooseAudience(page: Page, audience: string | RegExp): Promise<void> {
+  const panel = await openOutput(page);
+  await chooseOption(page, panel.getByRole('combobox', { name: 'Report audience' }), audience);
+}
+
+async function generate(page: Page, names: RegExp = /^(Generate preview|Regenerate)$/): Promise<void> {
+  await page.locator('.output-panel').getByRole('button', { name: names }).first().click();
 }
 
 async function openSettings(page: Page, tab?: string): Promise<Locator> {
-  await page.locator('.side-nav:visible, nav.fixed:visible').first().waitFor();
-  const side = page.locator('.side-nav').getByRole('button', { name: 'Settings' });
-  if (await side.isVisible()) await side.click();
-  else await page.locator('nav.fixed').getByRole('button', { name: 'Settings' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  if (tab) await dialog.getByRole('tab', { name: tab }).click();
-  return dialog;
+  await page.locator('.settings-button').click();
+  const settings = page.locator('.settings-page');
+  await expect(settings).toBeVisible();
+  if (tab) await settings.getByRole('tab', { name: tab }).click();
+  return settings;
+}
+
+async function closeSettings(page: Page): Promise<void> {
+  await page.locator('.settings-back').click();
+  await expect(page.locator('.settings-page')).toBeHidden();
 }
 
 async function chooseOption(page: Page, trigger: Locator, option: string | RegExp): Promise<void> {
@@ -50,8 +49,11 @@ async function chooseOption(page: Page, trigger: Locator, option: string | RegEx
 }
 
 async function selectLanguage(page: Page, value: 'en' | 'ro'): Promise<void> {
-  await page.getByTestId('language-select').click();
+  const settings = await openSettings(page);
+  await settings.getByRole('tab').first().click();
+  await settings.getByTestId('settings-language-select').click();
   await page.getByRole('option', { name: value === 'ro' ? 'Română' : 'English' }).click();
+  await closeSettings(page);
 }
 
 test('synthetic demo review journey: select, edit, localize, draft, split allocation, persist', async ({ page }) => {
@@ -62,30 +64,33 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   });
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  await expect(page.getByTestId('date-picker-trigger')).toContainText('Fri, 8 Jan 2027');
-  await expect(page.locator('.date-caption')).toContainText('Europe/Bucharest · 2 h 45 min confirmed');
-  await expect(page.locator('.summary-strip')).toContainText('Selected items4');
-  await expect(page.locator('.summary-strip')).toContainText('Confirmed time2 h 45 min');
-  await expect(page.locator('.summary-strip')).toContainText('Unmatched1');
+  await expect(page.getByTestId('date-picker-trigger')).toContainText('Friday, 8 January 2027');
+  await expect(page.locator('.date-caption')).toContainText('Europe/Bucharest');
+  await expect(page.locator('.day-total')).toHaveText('2h 45m');
+  await expect(page.locator('.day-total')).toHaveAttribute('aria-label', '2 h 45 min confirmed');
+  await expect(page.locator('.threads-panel .count-chip')).toHaveText('4 of 5 included');
+  await expect(page.locator('.activities-panel')).toContainText('1 without an issue');
 
   // Pinned personal evidence stays outside select-all and shows as excluded, never in activity totals.
   const pinned = page.locator('.thread-card.is-pinned');
   await expect(pinned).toHaveCount(1);
   await expect(pinned.getByRole('checkbox').first()).toBeDisabled();
   await expect(pinned.getByRole('checkbox').first()).not.toBeChecked();
-  await page.getByRole('button', { name: /Select all in filter/ }).click();
-  await expect(page.locator('.threads-panel .count-chip')).toHaveText('4 selected');
+  await page.locator('.threads-panel').getByRole('button', { name: 'Selection' }).click();
+  await page.getByRole('menuitem', { name: /Select all in filter/ }).click();
+  await expect(page.locator('.threads-panel .count-chip')).toHaveText('4 of 5 included');
   await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
   await expect(page.locator('.excluded-block')).toContainText('Hidden personal');
 
   // Portal activity cites both local agent threads.
   const portal = page.locator('.activity-card').filter({ hasText: 'Drafted the customer portal validation rules' });
+  await portal.locator('.activity-row').click();
   await expect(portal.locator('.evidence-chip')).toHaveCount(2);
   await expect(portal.locator('.evidence-chip').first().locator('summary')).toContainText('APP-42');
 
   // Partial selection of a thread's snippets is available in the conversation popup.
   const firstThread = page.locator('.thread-card').first();
-  await firstThread.getByRole('button', { name: /Inspect 4 snippets/ }).click();
+  await firstThread.locator('h3').click();
   const snippetDialog = page.getByRole('dialog');
   await expect(snippetDialog).toBeVisible();
   await expect(snippetDialog.getByRole('log', { name: 'Conversation snippets' })).toBeVisible();
@@ -103,39 +108,38 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(snippetDialog).toBeHidden();
 
   // Edit title and outcome details.
-  await portal.getByRole('button', { name: 'Edit title, outcome & details' }).click();
-  await portal.getByLabel('Title', { exact: true }).fill('Drafted customer portal validation rules and field checks');
+  await portal.getByLabel('Title in outputs', { exact: true }).fill('Drafted customer portal validation rules and field checks');
   await chooseOption(page, portal.getByRole('combobox', { name: 'Outcome status' }), 'Drafted');
   await portal.getByLabel('Context / next step').fill('Validation draft is ready for pilot review.');
   await portal.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.locator('.toast')).toContainText('Activity saved');
   await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
 
-  // Daily preview in English.
-  await openOutput(page);
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  // Daily preview in English, in the output panel beside the day.
+  const output = await openOutput(page);
+  await output.getByRole('button', { name: 'Generate Daily update' }).click();
   const preview = page.locator('.report-preview');
   await expect(preview).toContainText('Drafted customer portal validation rules and field checks');
   await expect(preview).not.toContainText('330');
   await expect(preview).not.toContainText('Personal planning');
   await expect(page.locator('.preview-meta')).toContainText('Saved locally');
 
-  // Romanian, then optional no-diacritics setting. The dropdown localizes both UI and outputs.
+  // Romanian, then optional no-diacritics setting. The language setting localizes both UI and outputs.
   await selectLanguage(page, 'ro');
-  await expect(page.locator('.side-nav')).toContainText('Revizuire');
-  await page.getByRole('button', { name: 'Generează previzualizarea' }).click();
+  await expect(page.locator('.app-sidebar')).toContainText('Setări');
+  await generate(page, /^(Generează previzualizarea|Regenerează)$/);
   await expect(preview).toContainText('Actualizare zilnică');
-  await page.getByRole('switch', { name: 'Română fără diacritice' }).click();
-  await page.getByRole('button', { name: 'Generează previzualizarea' }).click();
+  await output.getByRole('button', { name: 'Mai multe opțiuni de ieșire' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Română fără diacritice' }).click();
+  await generate(page, /^(Generează previzualizarea|Regenerează)$/);
   await expect(preview).toContainText('Actualizare zilnica');
   await expect(preview).toContainText('Mai trebuie sa verific remedierea exportului.');
 
   // Jira drafts: local only, two drafts, 135 minutes, same issue keys and no network.
   await selectLanguage(page, 'en');
-  await expect(page.locator('.side-nav')).toContainText('Review');
-  await openOutput(page);
-  await page.getByRole('tab', { name: 'Jira worklog drafts' }).click();
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(page.locator('.app-sidebar')).toContainText('Settings');
+  await chooseAudience(page, 'Jira worklog drafts');
+  await generate(page, /^(Generate preview|Regenerate|Generate Jira worklog drafts)$/);
   await expect(preview).toContainText('"sent": false');
   const worklogText = await preview.textContent();
   const worklog = JSON.parse(worklogText ?? '{}') as { drafts: Array<{ issueKey: string; durationSeconds: number; destination: string }>; sent: boolean };
@@ -146,8 +150,8 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   expect(worklog.drafts.every((draft) => draft.destination === 'jira-local-draft')).toBe(true);
 
   // Finance CSV: three pending rows, blank approved treatment, no personal data.
-  await page.getByRole('tab', { name: 'Finance allocation' }).click();
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await chooseAudience(page, 'Finance allocation');
+  await generate(page);
   await expect(preview).toContainText('work_date,entity,project,cost_center,activity_id,issue,description');
   await expect(preview).toContainText('PENDING_REVIEW,,RON,');
   await expect(preview).not.toContainText('Personal planning');
@@ -171,17 +175,15 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(page.locator('.toast')).toContainText('Line split');
   await expect(allocationPanel.locator('.allocation-row')).toHaveCount(4);
   await expect(allocationPanel.locator('.allocation-row').filter({ hasText: 'APP-42' })).toHaveCount(2);
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await generate(page);
   await expect.poll(async () => ((await preview.textContent()) ?? '').trim().split(/\r?\n/).length).toBe(5);
-  await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(300);
-  await page.screenshot({ path: 'docs/screenshots/allocation-review.png', fullPage: true });
+  await page.screenshot({ path: 'docs/screenshots/allocation-review.png' });
 
   // Regenerate the daily after the allocation split so the saved draft is current again.
-  await page.getByRole('tab', { name: 'Daily update' }).click();
-  await expect(page.getByRole('tab', { name: 'Daily update' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('combobox', { name: 'Format' })).toContainText('Markdown');
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await chooseAudience(page, 'Daily update');
+  await expect(output.getByRole('combobox', { name: 'Format' })).toContainText('Markdown');
+  await generate(page, /^(Generate preview|Regenerate|Generate Daily update)$/);
   await expect(page.locator('.preview-meta')).toContainText('Saved locally');
   await expect(page.locator('.preview-meta')).toContainText('daily · en · markdown');
   await expect(page.locator('.report-preview')).toContainText('Drafted customer portal validation rules and field checks');
@@ -192,104 +194,153 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await openOutput(page);
   await expect(page.locator('.preview-meta')).toContainText('Saved locally');
   await expect(page.locator('.report-preview')).toContainText('Drafted customer portal validation rules and field checks');
-  await openReview(page);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
+  const edited = page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' });
+  await expect(edited).toHaveCount(1);
   await expect(page.locator('.activity-card').filter({ hasText: 'Waiting for sample data.' })).toHaveCount(1);
-  await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' }).locator('.evidence-chip')).toHaveCount(2);
+  await edited.locator('.activity-row').click();
+  await expect(edited.locator('.evidence-chip')).toHaveCount(2);
+  await edited.getByRole('button', { name: 'Close editor' }).click();
   await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
   await page.waitForTimeout(700);
-  await page.screenshot({ path: 'docs/screenshots/review-desktop.png', fullPage: true });
+  await page.screenshot({ path: 'docs/screenshots/review-desktop.png' });
 
   expect(externalRequests).toEqual([]);
 });
 
-test('Jira delivery UI requires separate approval and submits only the approved draft to the synthetic local mock', async ({ page }) => {
+test('sidebar lists days by week, switches to a month calendar and marks a day reviewed', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  const dialog = await openSettings(page, 'Jira');
-  await expect(dialog).toContainText('Jira is configured');
-  await dialog.getByRole('button', { name: 'Verify connection' }).click();
-  await expect(page.locator('.toast')).toContainText('Jira connection verified');
-  await expect(dialog.locator('.policy-status')).toContainText('Verified: Demo Jira User');
-  await expect(dialog).toContainText('Time tracking enabled');
-  await expect(dialog).toContainText('Browse yes · Work yes');
+  const sidebar = page.locator('.app-sidebar');
+  const friday = sidebar.locator('.day-row[data-date="2027-01-08"]');
+  await expect(friday).toHaveAttribute('aria-current', 'date');
+  await expect(friday).toContainText('2h 45m');
+  await expect(sidebar.locator('.day-row[data-date="2027-01-11"]')).toContainText('Today');
+  await expect(sidebar.locator('.day-row[data-date="2027-01-01"]')).toContainText('Holiday');
 
-  await dialog.getByRole('button', { name: 'Prepare drafts from current selection' }).click();
-  await expect(page.locator('.toast')).toContainText('Jira draft(s) prepared');
-  const cards = dialog.locator('.jira-delivery-card');
-  await expect(cards).toHaveCount(2);
-  const portalCard = cards.filter({ hasText: 'APP-42' });
-  await expect(portalCard).toContainText('DRAFT');
-  await expect(portalCard).toContainText('jira:http://127.0.0.1:8090');
-  await expect(portalCard.locator('.jira-payload')).toContainText('"timeSpentSeconds": 5400');
+  // Picking another day in the list loads it.
+  await sidebar.locator('.day-row[data-date="2027-01-07"]').click();
+  await expect(page.getByTestId('date-picker-trigger')).toContainText('Thursday, 7 January 2027');
+  await expect(page.locator('.activity-card')).toHaveCount(0);
 
-  await portalCard.getByRole('button', { name: 'Run checks' }).click();
-  await expect(portalCard.locator('.jira-preflight')).toContainText('Checks passed');
-  await expect(portalCard.locator('.jira-preflight')).toContainText('remaining estimate 28800 s');
-  await portalCard.getByRole('button', { name: 'Approve draft' }).click();
-  await expect(page.locator('.toast')).toContainText('Draft approved');
-  await expect(portalCard.locator('.state-badge')).toHaveText('APPROVED');
-  await expect(cards.filter({ hasText: 'OPS-17' }).locator('.state-badge')).toHaveText('DRAFT');
+  // Month view: calendar with work marks; choosing a date loads it and the choice persists.
+  await sidebar.getByRole('radio', { name: 'Month' }).click();
+  const calendar = page.getByTestId('sidebar-calendar');
+  await expect(calendar).toContainText('January 2027');
+  await calendar.getByRole('button', { name: /^Friday, 8 January 2027/ }).click();
+  await expect(page.getByTestId('date-picker-trigger')).toContainText('Friday, 8 January 2027');
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await expect(sidebar).toContainText('Confirmed this month');
+  await page.reload();
+  await expect(page.getByTestId('sidebar-calendar')).toBeVisible();
+  await page.locator('.app-sidebar').getByRole('radio', { name: 'List' }).click();
 
-  await portalCard.getByRole('button', { name: 'Submit approved to Jira' }).click();
-  await expect(page.locator('.toast')).toContainText('Submitted to Jira as worklog 20001');
-  await expect(portalCard.locator('.state-badge')).toHaveText('SUBMITTED');
-  await expect(portalCard).toContainText('20001');
-  await expect(cards.filter({ hasText: 'OPS-17' }).locator('.state-badge')).toHaveText('DRAFT');
+  // Marking the day reviewed updates the header and the day list.
+  await page.locator('.finalize-button').click();
+  await expect(page.locator('.toast')).toBeVisible();
+  await expect(page.locator('.finalize-button')).toContainText('Reviewed');
+  await expect(page.locator('.day-row[data-date="2027-01-08"] svg').first()).toBeVisible();
+});
+
+test('command palette jumps to days and runs actions', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.locator('.command-palette');
+  await expect(palette).toBeVisible();
+  await palette.getByRole('combobox').fill('7 January');
+  await page.keyboard.press('Enter');
+  await expect(palette).toBeHidden();
+  await expect(page.getByTestId('date-picker-trigger')).toContainText('Thursday, 7 January 2027');
+
+  await page.locator('.app-sidebar').getByRole('button', { name: /Search/ }).click();
+  await expect(palette).toBeVisible();
+  await palette.getByRole('combobox').fill('settings');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.settings-page')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.settings-page')).toBeHidden();
+});
+
+test('Jira worklogs are approved in the app and handed to the agent, never sent by Daydiff', async ({ page }) => {
+  await page.goto(ROUTE);
+  await expect(page.locator('.activity-card')).toHaveCount(3);
+  const requests: string[] = [];
+  page.on('request', (request) => { if (!request.url().startsWith(new URL(page.url()).origin)) requests.push(request.url()); });
+  const settings = await openSettings(page, 'Jira');
+  await expect(settings).toContainText('Daydiff never connects to Jira itself');
+  await expect(settings).toContainText('daydiff mcp');
+
+  await settings.getByRole('button', { name: /^Prepare drafts for/ }).click();
+  await expect(page.locator('.toast')).toContainText('draft(s) ready for review');
+  const rows = settings.locator('.jira-delivery-row');
+  await expect(rows).toHaveCount(2);
+  const portal = rows.filter({ hasText: 'APP-42' });
+  await expect(portal).toContainText(/customer portal validation rules/);
+  await expect(portal).toContainText('1h 30m');
+
+  await portal.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.locator('.toast')).toContainText('Your agent can log it now');
+  await expect(settings.locator('.jira-group', { hasText: 'Approved, waiting for your agent' }).locator('.jira-delivery-row')).toHaveCount(1);
+  await expect(settings.locator('.jira-group', { hasText: 'Needs your approval' }).locator('.jira-delivery-row')).toContainText('OPS-17');
+
+  const ready = await page.evaluate(async () => {
+    const response = await fetch('/api/jira/ready?profileId=work', { headers: { 'X-Daydiff-Token': 'e2e-token' } });
+    return response.json() as Promise<{ ready: Array<{ deliveryId: string; worklog: { issueKey: string; timeSpent: string } }> }>;
+  });
+  expect(ready.ready.map((item) => item.worklog)).toEqual([expect.objectContaining({ issueKey: 'APP-42', timeSpent: '1h 30m' })]);
+  expect(requests).toEqual([]);
   await page.waitForTimeout(300);
-  await page.screenshot({ path: 'docs/screenshots/jira-delivery.png', fullPage: true });
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.screenshot({ path: 'docs/screenshots/jira-delivery.png' });
+  await closeSettings(page);
 });
 
 test('removing the project policy from the UI unclassifies all time without changing confirmed totals', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  const dialog = await openSettings(page, 'Policy');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.locator('.policy-status')).toContainText('Active policy: DEMO-1');
-  await dialog.getByRole('button', { name: 'Remove policy' }).click();
+  const settings = await openSettings(page, 'Policy');
+  await expect(settings.locator('.policy-status')).toContainText('Active policy: DEMO-1');
+  await settings.getByRole('button', { name: 'Remove policy' }).click();
   await expect(page.locator('.toast')).toContainText('Policy removed');
-  await expect(dialog.locator('.policy-status')).toContainText('No policy configured');
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await openOutput(page);
-  await page.getByRole('tab', { name: 'Finance allocation' }).click();
-  await page.getByRole('button', { name: 'Generate preview' }).click();
+  await expect(settings.locator('.policy-status')).toContainText('No policy configured');
+  await closeSettings(page);
+  await chooseAudience(page, 'Finance allocation');
+  await generate(page, /^(Generate preview|Regenerate|Generate Finance allocation)$/);
   const preview = page.locator('.report-preview');
   await expect(preview).toContainText('UNCLASSIFIED');
   await expect(preview).not.toContainText('CAPEX_CANDIDATE');
   await expect(preview).not.toContainText('OPEX_CANDIDATE');
-  await expect(page.locator('.date-caption')).toContainText('2 h 45 min confirmed');
+  await expect(page.locator('.day-total')).toHaveText('2h 45m');
   await expect(page.locator('.allocation-panel')).toContainText('No policy');
 });
 
 test('SQLite storage panel reports footprint and runs optimize/vacuum maintenance', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  const dialog = await openSettings(page, 'Retention & storage');
-  await expect(dialog).toContainText('Storage overview');
-  await expect(dialog.locator('.storage-panel')).toContainText('Total on disk');
-  await expect(dialog.locator('.storage-panel')).toContainText('WAL / SHM');
-  await expect(dialog.locator('.storage-panel')).toContainText('Profile work:');
-  await dialog.getByRole('button', { name: 'Optimize database' }).click();
+  const settings = await openSettings(page, 'Retention & storage');
+  await expect(settings).toContainText('Storage overview');
+  await expect(settings.locator('.storage-panel')).toContainText('Total on disk');
+  await expect(settings.locator('.storage-panel')).toContainText('WAL / SHM');
+  await expect(settings.locator('.storage-panel')).toContainText('Profile work:');
+  await settings.getByRole('button', { name: 'Optimize database' }).click();
   await expect(page.locator('.toast')).toContainText('Database optimized');
-  await dialog.getByRole('button', { name: 'Compact & free space' }).click();
+  await settings.getByRole('button', { name: 'Compact & free space' }).click();
   await expect(page.locator('.toast')).toContainText('Database vacuumed');
-  await expect(dialog.locator('.storage-panel')).toContainText('INCREMENTAL');
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(settings.locator('.storage-panel')).toContainText('INCREMENTAL');
+  await closeSettings(page);
 });
 
 test('settings integrates agent providers and clients & projects', async ({ page }) => {
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  const dialog = await openSettings(page, 'Providers');
-  await expect(dialog).toContainText('Choose which agent providers');
-  await expect(dialog.locator('.provider-card').first()).toBeVisible();
-  await dialog.getByRole('tab', { name: 'Clients & projects' }).click();
-  await expect(dialog).toContainText('Northwind');
-  await expect(dialog).toContainText('Customer Portal');
-  await expect(dialog.getByRole('combobox', { name: 'How you work' })).toContainText('I work at a company');
-  await dialog.getByRole('button', { name: 'Close' }).click();
+  const settings = await openSettings(page, 'Providers');
+  await expect(settings).toContainText('Choose which agent providers');
+  await expect(settings.locator('.provider-card').first()).toBeVisible();
+  await settings.getByRole('tab', { name: 'Clients & projects' }).click();
+  await expect(settings).toContainText('Northwind');
+  await expect(settings).toContainText('Customer Portal');
+  await expect(settings.getByRole('combobox', { name: 'How you work' })).toContainText('I work at a company');
+  await closeSettings(page);
 });
 
 test('mobile layout keeps review and output usable without horizontal overflow', async ({ page }) => {
@@ -299,49 +350,61 @@ test('mobile layout keeps review and output usable without horizontal overflow',
   await expect(page.locator('.threads-panel')).toBeVisible();
   await expect(page.locator('.activities-panel')).toBeVisible();
   await expect(page.locator('.output-panel')).toBeHidden();
+  await expect(page.locator('.app-sidebar')).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.waitForTimeout(700);
-  await page.screenshot({ path: 'docs/screenshots/review-mobile.png', fullPage: true });
+  await page.screenshot({ path: 'docs/screenshots/review-mobile.png' });
+
+  // The day list opens as a drawer.
+  await page.getByRole('button', { name: 'Show sidebar' }).click();
+  await expect(page.locator('.sidebar-drawer')).toBeVisible();
+  await page.locator('.sidebar-drawer .day-row[data-date="2027-01-08"]').click();
+  await expect(page.locator('.sidebar-drawer')).toBeHidden();
 
   await openOutput(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await openSettings(page);
-  const dialog = page.getByRole('dialog');
+  await page.locator('.output-panel').getByRole('button', { name: 'Hide output' }).click();
+  await expect(page.locator('.output-panel')).toBeHidden();
+
+  await page.getByRole('button', { name: 'Show sidebar' }).click();
+  await page.locator('.sidebar-drawer .settings-button').click();
+  const settings = page.locator('.settings-page');
   for (const name of ['Sources', 'Policy', 'Jira', 'Retention & storage']) {
-    await expect(dialog.getByRole('tab', { name })).toBeVisible();
+    await expect(settings.getByRole('tab', { name })).toBeAttached();
   }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
+  await expect(settings).toBeHidden();
 });
 
-test('language dropdown localizes the full UI in Romanian and persists across reload', async ({ page }) => {
+test('language setting localizes the full UI in Romanian and persists across reload', async ({ page }) => {
   await page.goto(ROUTE);
-  const language = page.getByTestId('language-select');
-  await expect(language).toContainText('English');
   await selectLanguage(page, 'ro');
-  await expect(page.locator('.side-nav')).toContainText('Revizuire');
-  await expect(page.locator('.side-nav')).toContainText('Setări');
+  await expect(page.locator('.app-sidebar')).toContainText('Setări');
+  await expect(page.locator('.app-sidebar')).toContainText('Zile');
   await expect(page.locator('.activities-panel')).toContainText('Revizuiește activitățile');
-  await expect(page.locator('.activities-panel')).toContainText('Timp confirmat');
   await expect(page.locator('.threads-panel')).toContainText('Alege ce să incluzi');
   await expect(page.getByRole('button', { name: 'Anulează' })).toBeVisible();
-  await page.locator('.side-nav .nav-item').filter({ hasText: 'Rezultat' }).click();
-  await expect(page.locator('.output-panel')).toContainText('Creează un rezultat');
-  await expect(page.getByRole('tab', { name: 'Actualizare zilnică' })).toBeVisible();
+  await expect(page.locator('.finalize-button')).toContainText(/Marchează ziua ca verificată|Verificată/);
+  const output = await openOutput(page);
+  await expect(output.getByRole('combobox', { name: 'Publicul raportului' })).toContainText('Actualizare zilnică');
   await page.reload();
-  await expect(page.getByTestId('language-select')).toContainText('Română');
-  await expect(page.locator('.side-nav')).toContainText('Revizuire');
+  await expect(page.locator('.app-sidebar')).toContainText('Setări');
+  const settings = await openSettings(page);
+  await expect(settings.getByTestId('settings-language-select')).toContainText('Română');
+  await closeSettings(page);
   await selectLanguage(page, 'en');
-  await expect(page.locator('.side-nav')).toContainText('Review');
+  await expect(page.locator('.app-sidebar')).toContainText('Settings');
 });
 
 test('date picker supports month navigation, keyboard selection, today and clear', async ({ page }) => {
   await page.goto(ROUTE);
   const trigger = page.getByTestId('date-picker-trigger');
-  await expect(trigger).toContainText('Fri, 8 Jan 2027');
+  await expect(trigger).toContainText('Friday, 8 January 2027');
 
   await trigger.click();
   const calendar = page.getByTestId('calendar');
+  const popover = page.locator('[data-radix-popper-content-wrapper]');
   await expect(calendar).toBeVisible();
   await expect(calendar).toContainText('January 2027');
   await calendar.getByRole('button', { name: 'Next month' }).click();
@@ -355,26 +418,26 @@ test('date picker supports month navigation, keyboard selection, today and clear
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('calendar')).toBeHidden();
-  await expect(trigger).toContainText('Sat, 9 Jan 2027');
+  await expect(trigger).toContainText('Saturday, 9 January 2027');
   await expect(page.locator('.activity-card')).toHaveCount(0);
 
   // Today jumps to the current day in the profile timezone.
   const todayLabel = todayLabelInBucharest();
   await trigger.click();
   await expect(page.getByTestId('calendar')).toBeVisible();
-  await page.getByRole('button', { name: 'Today' }).click();
+  await popover.getByRole('button', { name: 'Today', exact: true }).click();
   await expect(trigger).toContainText(todayLabel);
 
   // Clear returns to today for the required work-date picker.
   await trigger.click();
   await expect(page.getByTestId('calendar')).toBeVisible();
-  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await popover.getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(trigger).toContainText(todayLabel);
 
   // Restore the demo day for any later tests.
   await trigger.click();
   await page.getByTestId('calendar').getByRole('button', { name: 'Friday, 8 January 2027' }).click();
-  await expect(trigger).toContainText('Fri, 8 Jan 2027');
+  await expect(trigger).toContainText('Friday, 8 January 2027');
 });
 
 test('dark mode is the default and the theme toggle persists', async ({ page }) => {

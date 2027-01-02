@@ -15,14 +15,14 @@ export const SelectTrigger = forwardRef<
     <SelectPrimitive.Trigger
       ref={ref}
       className={cn(
-        'flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-input bg-background px-3 py-2 text-left text-[15px] text-foreground transition-colors hover:border-muted-foreground/60 data-[placeholder]:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate',
+        'flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-input bg-transparent px-2.5 py-1 text-left text-[13px] text-foreground transition-colors hover:bg-accent data-[placeholder]:text-faint disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate',
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+        <ChevronDown className="size-3.5 shrink-0 text-faint" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -62,13 +62,13 @@ export const SelectContent = forwardRef<
         sideOffset={sideOffset}
         collisionPadding={10}
         className={cn(
-          'dd-pop relative z-[300] max-h-[min(380px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-pop',
+          'dd-pop relative z-[300] max-h-[min(380px,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-pop',
           className,
         )}
         {...props}
       >
         <SelectScrollUpButton />
-        <SelectPrimitive.Viewport className={cn('p-1.5', position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]')}>
+        <SelectPrimitive.Viewport className={cn('p-1', position === 'popper' && 'w-full min-w-[var(--radix-select-trigger-width)]')}>
           {children}
         </SelectPrimitive.Viewport>
         <SelectScrollDownButton />
@@ -81,7 +81,7 @@ export const SelectLabel = forwardRef<
   ComponentRef<typeof SelectPrimitive.Label>,
   ComponentProps<typeof SelectPrimitive.Label>
 >(function SelectLabel({ className, ...props }, ref) {
-  return <SelectPrimitive.Label ref={ref} className={cn('px-2 py-1.5 text-[12px] font-medium uppercase tracking-wider text-muted-foreground', className)} {...props} />;
+  return <SelectPrimitive.Label ref={ref} className={cn('px-2 py-1 text-[12px] text-faint', className)} {...props} />;
 });
 
 export const SelectItem = forwardRef<
@@ -92,15 +92,15 @@ export const SelectItem = forwardRef<
     <SelectPrimitive.Item
       ref={ref}
       className={cn(
-        'relative flex w-full cursor-pointer select-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-8 text-[14.5px] outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-45 data-[highlighted]:bg-accent data-[state=checked]:text-foreground',
+        'relative flex w-full select-none items-center gap-2 rounded-[5px] py-1.5 pl-2 pr-7 text-[13px] outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent data-[state=checked]:text-foreground',
         className,
       )}
       {...props}
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      <span className="absolute right-2.5 flex size-4 items-center justify-center text-brand">
+      <span className="absolute right-2 flex size-3.5 items-center justify-center text-brand">
         <SelectPrimitive.ItemIndicator>
-          <Check className="size-4" strokeWidth={2.5} />
+          <Check className="size-3.5" strokeWidth={2.5} />
         </SelectPrimitive.ItemIndicator>
       </span>
     </SelectPrimitive.Item>

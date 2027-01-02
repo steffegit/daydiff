@@ -1,32 +1,68 @@
-import { Check, Copy, Download, FileText, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AlertTriangle, Copy, Download, FileText, MoreHorizontal, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import type { Allocation, Audience, Locale, OutputFormat, ReportResult, ReviewState } from '../contracts.js';
 import { api } from './api.js';
-import { Badge } from './components/ui/badge.js';
 import { Button } from './components/ui/button.js';
-import { Card } from './components/ui/card.js';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from './components/ui/dropdown-menu.js';
 import { Input } from './components/ui/input.js';
-import { Label } from './components/ui/label.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
-import { Switch } from './components/ui/switch.js';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs.js';
+import { Tooltip } from './components/ui/tooltip.js';
+import { cn } from './components/ui/utils.js';
 import { useI18n, type TranslationKey } from './i18n.js';
-import { downloadText, formatDuration } from './time.js';
+import { downloadText, formatCompactDuration } from './time.js';
 
 const AUDIENCES: Audience[] = ['daily', 'weekly', 'handover', 'client', 'worklog', 'allocation'];
 const FORMAT_LABEL: Record<OutputFormat, string> = { markdown: 'Markdown', json: 'JSON', csv: 'CSV' };
+const DEFAULT_FORMAT: Record<Audience, OutputFormat> = {
+  daily: 'markdown', weekly: 'markdown', handover: 'markdown', client: 'markdown', worklog: 'json', allocation: 'csv',
+};
 
 interface Props {
   state: ReviewState;
   locale: Locale;
   selectionId: string;
   busy: boolean;
+  onClose?: () => void;
   onChanged: () => Promise<void>;
   onError: (message: string) => void;
   onToast: (message: string) => void;
+  className?: string;
 }
 
-export function OutputPanel({ state, locale, selectionId, busy, onChanged, onError, onToast }: Props) {
+/** Renders the small markdown subset Daydiff templates produce: headings, bullets, paragraphs, `code`. */
+function MarkdownPreview({ content, label }: { content: string; label: string }) {
+  const inline = (text: string): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, index) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 1) return <code key={index}>{part.slice(1, -1)}</code>;
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 3) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    return <Fragment key={index}>{part}</Fragment>;
+  });
+  const blocks: ReactNode[] = [];
+  let list: string[] = [];
+  const flush = (): void => {
+    if (list.length === 0) return;
+    const items = list;
+    blocks.push(<ul key={`ul-${blocks.length}`}>{items.map((item, index) => <li key={index}>{inline(item)}</li>)}</ul>);
+    list = [];
+  };
+  for (const raw of content.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (bullet) { list.push(bullet[1] ?? ''); continue; }
+    flush();
+    if (!line.trim()) continue;
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading) {
+      const Tag = `h${Math.min(4, (heading[1]?.length ?? 1) + 1)}` as 'h2';
+      blocks.push(<Tag key={`h-${blocks.length}`}>{inline(heading[2] ?? '')}</Tag>);
+    } else {
+      blocks.push(<p key={`p-${blocks.length}`}>{inline(line)}</p>);
+    }
+  }
+  flush();
+  return <div className="report-preview-doc report-doc report-preview" role="document" tabIndex={0} aria-label={label}>{blocks}</div>;
+}
+
+export function OutputPanel({ state, locale, selectionId, busy, onClose, onChanged, onError, onToast, className }: Props) {
   const { t } = useI18n();
   const [audience, setAudience] = useState<Audience>('daily');
   const [format, setFormat] = useState<OutputFormat>('markdown');
@@ -38,6 +74,8 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
   const [splitB, setSplitB] = useState({ seconds: '', phase: '', workType: '' });
   const [noDiacritics, setNoDiacritics] = useState(state.profile.noDiacritics);
 
+  useEffect(() => { setNoDiacritics(state.profile.noDiacritics); }, [state.profile.noDiacritics]);
+
   const loadAllocations = async (): Promise<void> => {
     try {
       const query = new URLSearchParams({ profileId: state.profile.id });
@@ -45,22 +83,29 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
       if (state.filters.projectId) query.set('projectId', state.filters.projectId);
       const result = await api<{ allocations: Allocation[] }>(`/api/allocations?${query.toString()}`);
       setAllocations(result.allocations);
-    } catch { /* allocation panel simply remains empty */ }
+    } catch { /* allocation list simply stays empty */ }
   };
 
+  // Show the last saved output for this audience, but only if it covers the day on screen.
   useEffect(() => {
     let cancelled = false;
-    void api<{ report: ReportResult | null }>(`/api/report/latest?profileId=${encodeURIComponent(state.profile.id)}&audience=daily`)
-      .then((result) => { if (!cancelled && result.report) setReport(result.report); })
+    setReport(null);
+    void api<{ report: ReportResult | null }>(`/api/report/latest?profileId=${encodeURIComponent(state.profile.id)}&audience=${audience}`)
+      .then((result) => {
+        if (cancelled || !result.report) return;
+        if (result.report.window.start !== state.window.start || result.report.window.end !== state.window.end) return;
+        setReport(result.report);
+      })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [state.profile.id]);
+  }, [state.profile.id, audience, state.window.start, state.window.end]);
 
-  useEffect(() => { void loadAllocations(); }, [state.profile.id, state.activities, state.profile.checkpoint, state.filters.clientId, state.filters.projectId]);
+  useEffect(() => { if (audience === 'allocation') void loadAllocations(); }, [audience, state.profile.id, state.activities, state.profile.checkpoint, state.filters.clientId, state.filters.projectId]);
 
-  useEffect(() => {
-    setFormat(audience === 'allocation' ? 'csv' : audience === 'worklog' ? 'json' : 'markdown');
-  }, [audience]);
+  const chooseAudience = (next: Audience): void => {
+    setAudience(next);
+    setFormat(DEFAULT_FORMAT[next]);
+  };
 
   const generate = async (): Promise<ReportResult | null> => {
     setGenerating(true);
@@ -82,14 +127,6 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
       onError(error instanceof Error ? error.message : t('output.generateError'));
       return null;
     } finally { setGenerating(false); }
-  };
-
-  const finalize = async (): Promise<void> => {
-    try {
-      await api('/api/finalize', { method: 'POST', body: { profileId: state.profile.id, selectionId } });
-      onToast(t('output.finalizedToast'));
-      await onChanged();
-    } catch (error) { onError(error instanceof Error ? error.message : t('output.finalizeError')); }
   };
 
   const openSplit = (allocation: Allocation): void => {
@@ -117,6 +154,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
       await loadAllocations();
       if (report?.audience === 'allocation') await generate();
       onToast(t('output.splitToast'));
+      await onChanged();
     } catch (error) { onError(error instanceof Error ? error.message : t('output.splitError')); }
   };
 
@@ -132,179 +170,164 @@ export function OutputPanel({ state, locale, selectionId, busy, onChanged, onErr
     if (allocation.estimatedCost === null) current.missing += 1; else current.cost += Number(allocation.estimatedCost);
     totalsByCurrency.set(key, current);
   }
+  const copy = (): void => {
+    if (!report) return;
+    void navigator.clipboard?.writeText(report.content);
+    onToast(t('output.copyToast'));
+  };
 
   return (
-    <section className="panel output-panel" aria-labelledby="output-heading">
-      <div className="panel-heading mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-4">
-          <span className="mt-0.5 hidden size-9 shrink-0 items-center justify-center rounded-full border border-brand-border bg-brand-soft text-[14px] font-semibold text-brand sm:flex" aria-hidden="true">4</span>
-          <div className="min-w-0">
-            <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.12em] text-brand">{t('output.step')}</p>
-            <h2 id="output-heading" className="text-xl font-semibold tracking-tight sm:text-[22px]">{t('output.heading')}</h2>
-            <p className="mt-1.5 max-w-2xl text-[14.5px] leading-relaxed text-muted-foreground">{t('output.subtitle')}</p>
-          </div>
-        </div>
-        <Badge variant="neutral" className="count-chip px-3 py-1 text-[13px]">{locale.toUpperCase()} · {format}</Badge>
+    <aside id="output-panel" className={cn('output-panel flex min-h-0 flex-col bg-sidebar', className)} aria-labelledby="output-heading">
+      <h2 id="output-heading" className="visually-hidden">{t('output.heading')}</h2>
+      <div className="app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pl-2 pr-2">
+        <Select value={audience} onValueChange={(value) => chooseAudience(value as Audience)}>
+          <SelectTrigger aria-label={t('output.audienceAria')} className="audience-select h-7 w-auto border-transparent px-2 font-semibold">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {AUDIENCES.map((item) => <SelectItem key={item} value={item}>{audienceLabel(item)}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <span className="flex-1" />
+        <Select value={format} onValueChange={(value) => setFormat(value as OutputFormat)}>
+          <SelectTrigger id="output-format" aria-label={t('output.format')} className="h-7 w-auto border-transparent px-2 text-muted-foreground">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <SelectItem key={value} value={value}>{FORMAT_LABEL[value]}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Tooltip content={report ? t('output.regenerate') : t('output.generate')}>
+          <Button variant="ghost" size="iconSm" aria-label={report ? t('output.regenerate') : t('output.generate')} disabled={generating || busy} onClick={() => { void generate(); }}>
+            <RefreshCw className={cn(generating && 'animate-spin')} />
+          </Button>
+        </Tooltip>
+        {onClose && (
+          <Tooltip content={t('output.hidePanel')}>
+            <Button variant="ghost" size="iconSm" aria-label={t('output.hidePanel')} onClick={onClose}><X /></Button>
+          </Tooltip>
+        )}
       </div>
 
-      <Tabs value={audience} onValueChange={(value) => setAudience(value as Audience)}>
-        <div className="output-tabs space-y-3">
-          <TabsList className="audience-tabs h-auto w-full flex-wrap justify-start gap-1 sm:w-auto" aria-label={t('output.audienceAria')}>
-            {AUDIENCES.map((item) => (
-              <TabsTrigger key={item} value={item} className="audience-tab">
-                {audienceLabel(item)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <p className="audience-hint text-[14px] leading-relaxed text-muted-foreground">{audienceHint(audience)}</p>
-        </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <p className="audience-hint px-5 pt-4 text-[12px] leading-relaxed text-faint">{audienceHint(audience)}</p>
 
-        <TabsContent value={audience} className="mt-5 space-y-5">
-          <Card className="output-controls p-4 sm:p-5">
-            <div className="output-toolbar flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-              <div className="flex flex-wrap items-end gap-4">
-                <div className="grid w-[160px] gap-2">
-                  <Label htmlFor="output-format">{t('output.format')}</Label>
-                  <Select value={format} onValueChange={(value) => setFormat(value as OutputFormat)}>
-                    <SelectTrigger id="output-format" aria-label={t('output.format')}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <SelectItem key={value} value={value}>{FORMAT_LABEL[value]}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="inline-check flex items-center gap-3 pb-2">
-                  <Switch id="output-nodiacritics" aria-label={t('output.noDiacritics')} checked={noDiacritics} onCheckedChange={setNoDiacritics} />
-                  <Label htmlFor="output-nodiacritics" className="cursor-pointer text-[14px] font-normal text-secondary-foreground">{t('output.noDiacritics')}</Label>
-                </div>
+        {report ? (
+          <div className="preview-block px-5 pb-6 pt-3">
+            {report.stale && (
+              <div className="stale-banner mb-3 flex items-center gap-2 rounded-md bg-warning/10 px-2.5 py-2 text-[12.5px] text-warning" role="alert">
+                <AlertTriangle className="size-3.5 shrink-0" />
+                <span className="flex-1">{t('output.staleBanner')}</span>
+                <button type="button" className="font-medium underline-offset-2 hover:underline" onClick={() => { void generate(); }}>{t('output.regenerate')}</button>
               </div>
-              <Button variant="primary" size="lg" disabled={generating || busy} onClick={() => { void generate(); }}>
-                {generating ? <RefreshCw className="animate-spin" /> : <Sparkles />}
-                {generating ? t('output.generating') : t('output.generate')}
-              </Button>
-            </div>
-            <p className="privacy-note mt-4 flex items-center gap-2 border-t border-border pt-3 text-[13px] text-muted-foreground">
-              <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden="true" />
-              {t('output.privacyNote')}
-            </p>
-          </Card>
+            )}
+            {report.warnings.length > 0 && (
+              <ul className="report-warnings mb-3 space-y-0.5 text-[12px] leading-relaxed text-warning">
+                {report.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+              </ul>
+            )}
+            {report.format === 'markdown'
+              ? <MarkdownPreview content={report.content} label={t('output.previewAria')} />
+              : <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>}
+          </div>
+        ) : (
+          <div className="empty-state preview-empty flex flex-col items-center px-6 py-14 text-center">
+            <FileText className="mb-2 size-5 text-faint" />
+            <strong className="text-[13px] font-medium">{t('output.emptyTitle')}</strong>
+            <p className="mt-0.5 max-w-[260px] text-[12.5px] text-muted-foreground">{t('output.emptyBody')}</p>
+            <Button variant="primary" size="sm" className="mt-4" disabled={generating || busy} onClick={() => { void generate(); }}>
+              {generating ? <RefreshCw className="animate-spin" /> : null}
+              {generating ? t('output.generating') : t('output.generateAudience', { audience: audienceLabel(audience) })}
+            </Button>
+          </div>
+        )}
 
-          {report ? (
-            <Card className="preview-block overflow-hidden">
-              <div className="preview-meta flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
-                <div className="flex min-w-0 items-start gap-2.5">
-                  {report.stale ? <RefreshCw className="mt-0.5 size-4 shrink-0 text-warning" /> : <Check className="mt-0.5 size-4 shrink-0 text-success" />}
-                  <div className="min-w-0">
-                    <strong className="block text-[14.5px] font-semibold">{report.stale ? t('output.stale') : t('output.saved')}</strong>
-                    <span className="mt-0.5 block break-all text-[12.5px] text-muted-foreground">{report.audience} · {report.locale} · {report.format} · {report.id}</span>
-                  </div>
-                </div>
-                <div className="preview-actions flex items-center gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => { void navigator.clipboard?.writeText(report.content); onToast(t('output.copyToast')); }}>
-                    <Copy />
-                    {t('common.copy')}
-                  </Button>
-                  <Button variant="secondary" size="sm" onClick={() => downloadText(`daydiff-${report.audience}-${report.locale}.${extension}`, report.content, mime)}>
-                    <Download />
-                    {t('common.download')}
-                  </Button>
-                </div>
-              </div>
-              <div className="space-y-3 p-5">
-                {report.stale && <p className="stale-banner rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-[13.5px] text-warning" role="alert">{t('output.staleBanner')}</p>}
-                {report.warnings.length > 0 && (
-                  <ul className="report-warnings space-y-1 rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 pl-7 text-[13.5px] text-warning">
-                    {report.warnings.map((warning) => <li key={warning}>{warning}</li>)}
-                  </ul>
-                )}
-                <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>
-              </div>
-            </Card>
-          ) : (
-            <div className="empty-state preview-empty rounded-xl border border-dashed border-input bg-muted/30 px-5 py-12 text-center">
-              <FileText className="mx-auto mb-2 size-6 text-muted-foreground" />
-              <strong className="block text-[15px] font-semibold text-foreground">{t('output.emptyTitle')}</strong>
-              <p className="mt-1 text-[14px] text-muted-foreground">{t('output.emptyBody')}</p>
-            </div>
-          )}
-
-          {audience === 'allocation' && (
-            <Card className="allocation-panel p-5">
-              <h3 className="text-[16px] font-semibold">{t('output.allocationLines')}</h3>
-              <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('output.allocationNote')}</p>
-              {allocations.length === 0 && <p className="mt-3 text-[13.5px] text-muted-foreground">{t('output.noConfirmedTime')}</p>}
-              <div className="allocation-list mt-4 space-y-3">
-                {allocations.map((allocation) => (
-                  <div key={allocation.id} className={`allocation-row rounded-xl border border-border bg-background/50 p-4 ${allocation.parentId ? 'is-child ml-4 border-l-2 border-l-brand-border' : ''}`}>
-                    <div className="allocation-main flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <strong className="block text-[14.5px] font-semibold">{allocation.project ?? t('output.unknownProject')} {allocation.issue ? `· ${allocation.issue}` : t('output.unmatched')}</strong>
-                        <span className="block text-[13.5px] text-muted-foreground">{formatDuration(allocation.seconds, locale)} · {allocation.costCenter ?? t('output.noCostCenter')} · {allocation.budgetCategory ?? t('output.noBudgetCategory')}</span>
-                        <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                          <span className={`suggestion suggestion-${allocation.suggestion.toLowerCase()}`}><Badge variant={allocation.suggestion === 'UNCLASSIFIED' ? 'warning' : 'brand'}>{allocation.suggestion}</Badge></span>
-                          <span className="text-secondary-foreground">{allocation.estimatedCost !== null ? `${allocation.estimatedCost} ${allocation.currency ?? ''}` : t('output.costUnknown')}</span>
-                        </div>
-                        <span className="policy-ref block text-[12.5px] text-muted-foreground">{allocation.policyVersion ? t('output.policyVersion', { version: allocation.policyVersion }) : t('output.noPolicy')} · {allocation.reviewState} · {t('output.approvedBlank')}</span>
-                        <p className="rationale text-[13.5px] leading-relaxed text-muted-foreground">{allocation.rationale}</p>
+        {audience === 'allocation' && (
+          <section className="allocation-panel border-t border-border px-5 pb-6 pt-4" aria-labelledby="allocation-heading">
+            <h3 id="allocation-heading" className="text-[13px] font-semibold">{t('output.allocationLines')}</h3>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-faint">{t('output.allocationNote')}</p>
+            {allocations.length === 0 && <p className="mt-3 text-[12.5px] text-muted-foreground">{t('output.noConfirmedTime')}</p>}
+            <div className="allocation-list mt-3 divide-y divide-border border-y border-border">
+              {allocations.map((allocation) => (
+                <div key={allocation.id} className={cn('allocation-row py-2.5', allocation.parentId && 'is-child border-l-2 border-l-brand-border pl-3')}>
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline gap-2">
+                        <strong className="truncate font-medium">{allocation.project ?? t('output.unknownProject')}</strong>
+                        {allocation.issue ? <span className="font-mono text-[11.5px] text-muted-foreground">{allocation.issue}</span> : <span className="text-[12px] text-warning">{t('output.unmatched')}</span>}
+                        <span className="ml-auto shrink-0 tabular">{formatCompactDuration(allocation.seconds)}</span>
                       </div>
-                      {!allocation.parentId && allocation.seconds >= 2 && splitId !== allocation.id && (
-                        <Button variant="secondary" size="sm" onClick={() => openSplit(allocation)}>{t('output.splitLine')}</Button>
-                      )}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-muted-foreground">
+                        <span className={cn('suggestion', `suggestion-${allocation.suggestion.toLowerCase()}`, allocation.suggestion === 'UNCLASSIFIED' ? 'text-warning' : 'text-brand')}>{allocation.suggestion}</span>
+                        <span>{allocation.estimatedCost !== null ? `${allocation.estimatedCost} ${allocation.currency ?? ''}` : t('output.costUnknown')}</span>
+                        <span className="text-faint">{allocation.costCenter ?? t('output.noCostCenter')}</span>
+                      </div>
+                      <p className="policy-ref mt-0.5 text-[11.5px] text-faint">{allocation.policyVersion ? t('output.policyVersion', { version: allocation.policyVersion }) : t('output.noPolicy')} · {allocation.reviewState} · {t('output.approvedBlank')}</p>
+                      <p className="rationale mt-1 text-[12px] leading-relaxed text-muted-foreground">{allocation.rationale}</p>
                     </div>
-                    {splitId === allocation.id && (
-                      <form className="split-allocation-form mt-4 border-t border-border pt-4" onSubmit={(event) => { event.preventDefault(); void submitSplit(allocation); }}>
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <fieldset className="rounded-lg border border-border p-4">
-                            <legend className="px-1 text-[13px] font-medium text-muted-foreground">{t('output.line1')}</legend>
-                            <div className="grid gap-3">
-                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.seconds')}<Input type="number" value={splitA.seconds} onChange={(event) => setSplitA({ ...splitA, seconds: event.target.value })} /></label>
-                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.phase')}<Input value={splitA.phase} onChange={(event) => setSplitA({ ...splitA, phase: event.target.value })} /></label>
-                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.workType')}<Input value={splitA.workType} onChange={(event) => setSplitA({ ...splitA, workType: event.target.value })} /></label>
-                            </div>
-                          </fieldset>
-                          <fieldset className="rounded-lg border border-border p-4">
-                            <legend className="px-1 text-[13px] font-medium text-muted-foreground">{t('output.line2')}</legend>
-                            <div className="grid gap-3">
-                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.seconds')}<Input type="number" value={splitB.seconds} onChange={(event) => setSplitB({ ...splitB, seconds: event.target.value })} /></label>
-                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.phase')}<Input value={splitB.phase} onChange={(event) => setSplitB({ ...splitB, phase: event.target.value })} /></label>
-                              <label className="grid gap-1.5 text-[13px] font-medium text-muted-foreground">{t('output.workType')}<Input value={splitB.workType} onChange={(event) => setSplitB({ ...splitB, workType: event.target.value })} /></label>
-                            </div>
-                          </fieldset>
-                        </div>
-                        <p className="mt-3 text-[13px] text-muted-foreground">{t('output.reconciles', { sum: Number(splitA.seconds) + Number(splitB.seconds), total: allocation.seconds })}</p>
-                        <div className="form-actions mt-3 flex flex-wrap items-center gap-2">
-                          <Button type="submit" variant="primary" size="sm">{t('output.applySplit')}</Button>
-                          <Button variant="ghost" size="sm" onClick={() => setSplitId(null)}>{t('common.cancel')}</Button>
-                        </div>
-                      </form>
-                    )}
                   </div>
+                  {!allocation.parentId && allocation.seconds >= 2 && splitId !== allocation.id && (
+                    <Button variant="secondary" size="sm" className="mt-2" onClick={() => openSplit(allocation)}>{t('output.splitLine')}</Button>
+                  )}
+                  {splitId === allocation.id && (
+                    <form className="split-allocation-form mt-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); void submitSplit(allocation); }}>
+                      {([[t('output.line1'), splitA, setSplitA], [t('output.line2'), splitB, setSplitB]] as const).map(([legend, value, setValue]) => (
+                        <fieldset key={legend} className="grid grid-cols-3 gap-2">
+                          <legend className="mb-1 text-[12px] text-faint">{legend}</legend>
+                          <label className="grid gap-1 text-[12px] text-muted-foreground">{t('output.seconds')}<Input type="number" value={value.seconds} onChange={(event) => setValue({ ...value, seconds: event.target.value })} /></label>
+                          <label className="grid gap-1 text-[12px] text-muted-foreground">{t('output.phase')}<Input value={value.phase} onChange={(event) => setValue({ ...value, phase: event.target.value })} /></label>
+                          <label className="grid gap-1 text-[12px] text-muted-foreground">{t('output.workType')}<Input value={value.workType} onChange={(event) => setValue({ ...value, workType: event.target.value })} /></label>
+                        </fieldset>
+                      ))}
+                      <p className="text-[12px] text-faint">{t('output.reconciles', { sum: Number(splitA.seconds) + Number(splitB.seconds), total: allocation.seconds })}</p>
+                      <div className="flex gap-2">
+                        <Button type="submit" variant="primary" size="sm">{t('output.applySplit')}</Button>
+                        <Button variant="ghost" size="sm" onClick={() => setSplitId(null)}>{t('common.cancel')}</Button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              ))}
+            </div>
+            {totalsByCurrency.size > 0 && (
+              <div className="currency-totals mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-muted-foreground">
+                {[...totalsByCurrency.entries()].map(([currency, total]) => (
+                  <span key={currency}><strong className="font-medium text-foreground">{currency}</strong> {total.missing > 0 ? t('output.unknownMissingRate', { count: total.missing }) : total.cost.toFixed(2)} · {formatCompactDuration(total.seconds)}</span>
                 ))}
               </div>
-              {totalsByCurrency.size > 0 && (
-                <div className="currency-totals mt-4 flex flex-wrap gap-x-5 gap-y-1.5 border-t border-border pt-4 text-[13.5px] text-muted-foreground">
-                  {[...totalsByCurrency.entries()].map(([currency, total]) => (
-                    <span key={currency}><strong className="text-foreground">{currency}</strong> {total.missing > 0 ? t('output.unknownMissingRate', { count: total.missing }) : total.cost.toFixed(2)} · {formatDuration(total.seconds, locale)}</span>
-                  ))}
-                </div>
-              )}
-            </Card>
-          )}
+            )}
+          </section>
+        )}
+      </div>
 
-          <Card className="checkpoint-box flex flex-wrap items-center justify-between gap-4 p-5">
-            <div className="min-w-0">
-              <strong className="text-[15px] font-semibold">{t('output.checkpoint')}</strong>
-              <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{state.profile.checkpoint ? t('output.lastFinalized', { time: state.profile.checkpoint }) : t('output.notFinalized')}</p>
-            </div>
-            <Button variant="secondary" disabled={busy || generating} onClick={() => { void finalize(); }}>
-              <Check />
-              {t('output.finalize')}
-            </Button>
-          </Card>
-          <p className="text-[13px] leading-relaxed text-muted-foreground">{t('output.finalizeNote')}</p>
-        </TabsContent>
-      </Tabs>
-    </section>
+      <div className="preview-meta flex shrink-0 items-start gap-1.5 px-5 pb-2 pt-2 text-[12px] leading-snug text-faint">
+        <ShieldCheck className="mt-px size-3.5 shrink-0" />
+        <span className="min-w-0 flex-1">
+          {report ? `${report.stale ? t('output.stale') : t('output.saved')} · ${report.audience} · ${report.locale} · ${report.format}` : t('output.privacyNote')}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5 border-t border-border px-3 py-2.5">
+        <Button variant="primary" size="sm" disabled={!report} onClick={copy}>
+          <Copy />
+          {t('common.copy')}
+        </Button>
+        <Button variant="secondary" size="sm" disabled={!report} onClick={() => { if (report) downloadText(`daydiff-${report.audience}-${report.locale}.${extension}`, report.content, mime); }}>
+          <Download />
+          {t('output.saveFile')}
+        </Button>
+        <span className="flex-1" />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="iconSm" aria-label={t('output.moreOptions')}><MoreHorizontal /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" side="top">
+            <DropdownMenuLabel>{t('output.options')}</DropdownMenuLabel>
+            <DropdownMenuCheckboxItem checked={noDiacritics} onCheckedChange={(value) => setNoDiacritics(value === true)}>
+              {t('output.noDiacritics')}
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </aside>
   );
 }

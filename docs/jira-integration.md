@@ -1,103 +1,80 @@
-# Jira Cloud worklog integration (Release B)
+# Jira worklogs through your agent
 
-Daydiff implements Jira Cloud REST API v3 issue lookup, worklog lookup, worklog creation, and worklog update with an explicit human approval and reconciliation workflow. Development and automated tests use only the local synthetic Jira mock; no production Jira writes are performed.
+Daydiff never connects to Jira. It turns confirmed time into worklog drafts, you approve the ones that are right, and your agent posts them with a Jira MCP server it already has (for example Atlassian's). Daydiff keeps a local record of what was approved and what was logged, so the same time is never logged twice and stale numbers are never posted.
 
-## Configuration and credentials
+There are no Jira credentials, tokens or site URLs in Daydiff.
 
-Credentials are read from the process environment at call time and are never written to SQLite, logs, reports, or MCP results:
+## Setup
 
-```bash
-export JIRA_BASE_URL="https://your-site.atlassian.net"
-export JIRA_EMAIL="you@example.com"
-export JIRA_API_TOKEN="..."          # Atlassian API token
-export JIRA_TIMEOUT_MS="15000"       # optional
+Give your agent two MCP servers:
+
+1. **Daydiff**, for example `{"command": "daydiff", "args": ["mcp"]}`. `daydiff mcp config --host <host>` prints the snippet for your host. See [mcp.md](mcp.md).
+2. **A Jira MCP server** that can add a worklog to an issue. Follow its own setup; Daydiff does not need to know about it.
+
+## The flow
+
+1. **Prepare drafts.** In the app, open Settings → Jira and choose *Prepare drafts for <day>*. An agent can do the same with `daydiff_prepare_jira_drafts`, and the CLI with `daydiff jira drafts`. Every activity with an issue key and confirmed time becomes one draft per time entry.
+2. **Approve.** Approve each draft in Settings → Jira or with `daydiff jira approve`. Approval is a human step: there is no MCP tool for it.
+3. **Log.** Ask your agent to log your approved time. It calls `daydiff_jira_ready_worklogs`, posts each worklog with its Jira MCP server using the fields exactly as given, and calls `daydiff_jira_mark_logged` for each one it posted.
+
+A worklog handed to the agent looks like this:
+
+```json
+{
+  "deliveryId": "jira_…",
+  "workDate": "2027-01-08",
+  "worklog": {
+    "issueKey": "APP-42",
+    "started": "2027-01-08T07:00:00.000Z",
+    "timeSpentSeconds": 5400,
+    "timeSpent": "1h 30m",
+    "comment": "Drafted the customer portal validation rules"
+  }
+}
 ```
 
-- `JIRA_BASE_URL` must be an HTTPS site origin with no path/query/fragment. Plain HTTP is accepted only for `localhost`/`127.0.0.1` mock testing.
-- Basic authentication uses `email:apiToken`; the token is not printed by CLI/MCP/UI and is not stored in `jira_accounts`.
-- Stored connection metadata is limited to site URL, account ID, display name, email, timezone, server version, time tracking/permission booleans, and verification time.
-- Because credentials are not persisted, inject them from your OS keychain/session environment when launching Daydiff. Restarting without env credentials leaves drafts and journal intact but blocks remote calls.
+## What Daydiff checks
 
-## Connection verification
+A draft can only be approved, offered to the agent, or marked as logged while it still matches the reviewed data:
 
-`daydiff jira verify --profile work` (or UI → Settings → Jira delivery → Verify connection) calls:
+- confirmed time is positive, and the entry has a reviewed start time (Daydiff never invents one)
+- the time entry, duration, start and issue key have not changed since the draft was made
+- the activity is not private or excluded
+- overlapping time has been resolved
 
-| REST v3 endpoint | Checks |
-|---|---|
-| `GET /rest/api/3/myself` | Account identity/display name/email/timezone/active |
-| `GET /rest/api/3/serverInfo` | Site base URL/version; warns on mismatch |
-| `GET /rest/api/3/configuration` | `timeTrackingEnabled` |
-| `GET /rest/api/3/mypermissions?permissions=BROWSE_PROJECTS,WORK_ON_ISSUES` | Browse and Work On Issues permissions |
+If something changed after approval, the worklog moves to `blocked` in `daydiff_jira_ready_worklogs` and the agent must not post it. Preparing drafts again replaces it with a fresh draft that needs a new approval.
 
-A profile is verified only when identity is available, time tracking is enabled, Browse Projects and Work On Issues permissions are true, and the account is active. Timezone differences from the profile produce a warning; worklogs always send the reviewed explicit `started` instant, never a guessed time.
+Once a worklog is marked as logged, preparing drafts again never creates a second one for the same time entry. If you change that time afterwards, Daydiff warns you to update the worklog in Jira directly.
 
-## Delivery workflow
+## States
 
-1. **Prepare drafts** — `daydiff jira drafts --profile work --selection sel_...` or MCP `daydiff_prepare_jira_drafts` or UI “Prepare drafts from current selection”.
-   - Uses confirmed time only, issue keys, reviewed start, activity title as concise description, and `adjustEstimate=leave`.
-   - Stores a `jira_deliveries` row before any send, with unique local key `(destination, account, issue, time entry, entry revision, operation)` and payload digest.
-   - Re-running preparation returns existing rows; a newer entry revision supersedes older `DRAFT` rows.
-   - Does not approve or send.
-2. **Preflight** — `daydiff jira preflight --profile work --id jira_...` or UI Preflight or MCP `daydiff_jira_preflight`.
-   - Local: confirmed positive duration, reviewed start and end, resolved overlap (`overlapState = NONE`), unchanged entry revision/issue/start/duration, non-private/non-excluded activity, correction target present.
-   - Remote (read-only): time tracking enabled, issue exists and accessible, Browse/Work permissions for the issue project, remaining-estimate snapshot, and existing worklogs compared for likely duplicates (same author, same start instant, same duration).
-   - Returns exact destination and payload, issues, warnings, remote matches, issue summary, and remaining estimate.
-3. **Human approval** — `daydiff jira approve --profile work --id jira_...` or UI separate “Approve draft” click.
-   - Preflight must pass; `REMOTE_MATCH` blocks approval.
-   - State becomes `APPROVED`, approver/time and payload digest are journaled.
-   - **MCP has no approval tool.** Agents cannot approve their own draft.
-4. **Submit approved** — `daydiff jira submit --profile work --id jira_...`, `--all-approved`, UI “Submit approved to Jira”, or MCP `daydiff_jira_submit_approved`.
-   - Re-runs preflight before sending. Blocked preflight sends nothing and preserves state.
-   - Atomically claims `APPROVED → SENDING` and increments attempts before the HTTP request; a concurrent claim is rejected.
-   - `CREATE` calls `POST /rest/api/3/issue/{key}/worklog?adjustEstimate=leave&notifyUsers=false` with `started`, `timeSpentSeconds`, and an ADF document comment (`type: doc`, paragraph/text). `UPDATE` calls `PUT /rest/api/3/issue/{key}/worklog/{id}` with the same body.
-   - Success stores remote worklog ID, remote seconds, timestamps, state `SUBMITTED`; corrections supersede the parent delivery.
-   - Preserves remaining estimate by default (`adjustEstimate=leave`). The mock verifies remaining estimate is unchanged; real Jira must support `leave` (current REST v3 contract).
-   - Never creates issues or changes issue statuses.
-5. **Reconcile** — `daydiff jira reconcile --profile work --id jira_...` or UI/MCP.
-   - Read-only GET worklogs; never POSTs.
-   - `UNKNOWN`/`SENDING` with a match → `SUBMITTED` with remote ID; no second POST.
-   - `UNKNOWN`/`SENDING` with no match → `FAILED` (`NO_REMOTE_MATCH`); reopen + fresh approval required before retry.
-   - `APPROVED`/`DRAFT` with a likely match → returns warning and sets `REMOTE_MATCH`; only local explicit `--link-existing`/UI button links it.
-6. **Reopen/discard/correction** — local CLI/UI only:
-   - `jira reopen` only from `FAILED`; clears approval and returns `DRAFT`.
-   - `jira discard` moves `DRAFT`/`APPROVED`/`FAILED` to `REJECTED`.
-   - `jira correction --id <submittedId>` creates a `DRAFT` `UPDATE` delivery if reviewed time or activity title changed; human approval and preflight are required again.
+| State | Meaning | Next step |
+|---|---|---|
+| `DRAFT` | Prepared from confirmed time | You approve or discard it |
+| `APPROVED` | You approved it | Your agent posts it, then marks it logged |
+| `SUBMITTED` | The agent (or you) reported it logged in Jira | Nothing; it is never offered again |
+| `REJECTED` | You discarded it | Nothing |
+| `SUPERSEDED` | Replaced by a newer draft after the time changed | Nothing |
 
-## State machine
+`SENDING`, `UNKNOWN` and `FAILED` only appear on records created by older Daydiff versions, which posted to Jira directly. They can be marked as logged or discarded.
 
-```
-DRAFT ──approve──▶ APPROVED ──claim──▶ SENDING ──2xx──▶ SUBMITTED
-  │                   │                   │                 │
-  │                   │                   ├─timeout/network/5xx──▶ UNKNOWN
-  │                   │                   └─401/403/404/429/400──▶ FAILED
-  │                   └─preflight block──▶ stays APPROVED + error
-  ├─discard──▶ REJECTED
-  └─newer revision──▶ SUPERSEDED
-UNKNOWN/SENDING ──reconcile──▶ SUBMITTED (match, no POST) | FAILED (no match)
-FAILED ──reopen──▶ DRAFT (fresh approval required)
-SUBMITTED ──correction approved/submitted──▶ parent SUPERSEDED
-```
+## Commands and tools
 
-## Failure handling
-
-| Failure | HTTP/condition | Delivery result | Draft preserved |
+| Step | App | CLI | MCP |
 |---|---|---|---|
-| Expired/invalid token | 401 | preflight blocked (`AUTH_EXPIRED`) while `APPROVED`; no POST | yes |
-| Permission denied | 403 | preflight blocked or `FAILED` (`PERMISSION_DENIED`) | yes |
-| Issue not found/access | 404 | preflight blocked (`ISSUE_NOT_FOUND`) | yes |
-| Rate limit | 429 | `FAILED` (`RATE_LIMITED`, Retry-After journaled); no automatic retry | yes |
-| Validation | 400/422 | `FAILED` (`VALIDATION`) | yes |
-| Timeout after request may be accepted | client abort | `UNKNOWN` (`TIMEOUT`); must reconcile | yes |
-| Network interruption | fetch error | `UNKNOWN` (`NETWORK`); must reconcile | yes |
-| Jira 5xx | 500+ | `UNKNOWN` (`SERVER_ERROR`); must reconcile | yes |
-| Offline before preflight | fetch error | preflight blocked (`NETWORK`), stays `APPROVED`, no claim/POST | yes |
-| Partial batch | per-delivery loop | successful entries stay `SUBMITTED`; others keep their own state/error; no replay | yes |
-| Duplicate likely remote | preflight match | approval blocked / submit blocked `REMOTE_MATCH`; no POST | yes |
+| Prepare | Settings → Jira → *Prepare drafts* | `daydiff jira drafts --profile ID --selection ID` | `daydiff_prepare_jira_drafts` |
+| Review | Settings → Jira | `daydiff jira deliveries --profile ID [--state S]` | `daydiff_jira_list_deliveries` |
+| Approve | *Approve* | `daydiff jira approve --profile ID --id ID` | none, by design |
+| Hand over | | `daydiff jira ready --profile ID` | `daydiff_jira_ready_worklogs` |
+| Record | *Mark as logged* | `daydiff jira mark-logged --profile ID --id ID [--jira-worklog ID]` | `daydiff_jira_mark_logged` |
+| Discard | *Discard* | `daydiff jira discard --profile ID --id ID` | none |
 
-## Tested contract and limitations
+Agents without MCP use the same tools from a shell: `daydiff agent prepare-jira-drafts`, `daydiff agent jira-ready-worklogs` and `daydiff agent jira-mark-logged` (see [cli.md](cli.md#for-agents-without-mcp)).
 
-- REST v3 paths and payload shapes follow current Jira Cloud worklog docs (Context7 `/websites/developer_atlassian_cloud_jira_platform_rest_v3`): myself, serverInfo, configuration, mypermissions, issue, get/add/update worklog, ADF comment, `adjustEstimate` options.
-- Automated tests and the Docker smoke use the local mock only. **No live Atlassian sandbox or production site was contacted.** Verify against a real Jira Cloud sandbox with a dedicated API token before production use.
-- Not implemented: OAuth 3LO, Jira issue creation/status transitions, worklog deletion, attachments, custom fields, Tempo (separate provider), multi-account per profile, automated background sync.
-- Real Jira may format `started` with an offset like `+0000`; Daydiff compares instants, not strings. Real Jira permissions keys may return `WORK_ISSUE` or `WORK_ON_ISSUES`; both are accepted.
-- `jira_accounts` stores one verified account per profile. Changing site/account requires re-verification; old drafts mismatch and are blocked at preflight.
+Errors: `DRAFT_NOT_READY` (the checks above failed), `APPROVAL_REQUIRED` (marking an unapproved worklog as logged), `INVALID_STATE`, `DELIVERY_NOT_FOUND`.
+
+## Limits
+
+- Daydiff cannot see Jira, so it cannot detect a worklog someone added by hand. If you logged time yourself, use *Mark as logged* so the agent skips it.
+- Whether a worklog really reached Jira depends on the agent calling `daydiff_jira_mark_logged` after its Jira tool succeeded. The tool descriptions tell it to, and the journal records who reported each one.
+- Corrections to worklogs already in Jira are made in Jira.

@@ -12,7 +12,7 @@ export function TooltipContent({ className, sideOffset = 6, ...props }: React.Co
       <TooltipPrimitive.Content
         sideOffset={sideOffset}
         collisionPadding={8}
-        className={cn('z-[400] rounded-lg border border-border bg-popover px-2.5 py-1.5 text-[13px] font-medium text-popover-foreground shadow-pop', className)}
+        className={cn('z-[400] rounded-md bg-popover px-2 py-1 text-[12px] text-popover-foreground shadow-pop', className)}
         {...props}
       />
     </TooltipPrimitive.Portal>

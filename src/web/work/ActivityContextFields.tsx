@@ -81,7 +81,7 @@ export function ActivityContextFields({ clients, projects, value, onChange, idPr
 
   return (
     <>
-      <div className="grid gap-2">
+      <div className="grid gap-1.5">
         <Label htmlFor={`${idPrefix}-client`} className="flex items-center gap-2">
           {t('activity.client')}
           {selectedClient?.color && <span className="size-2 rounded-full" style={{ background: selectedClient.color }} aria-hidden="true" />}
@@ -99,7 +99,7 @@ export function ActivityContextFields({ clients, projects, value, onChange, idPr
           </SelectContent>
         </Select>
       </div>
-      <div className="grid gap-2">
+      <div className="grid gap-1.5">
         <Label htmlFor={`${idPrefix}-project`}>{t('activity.project')}</Label>
         <Select value={projectSelectValue} onValueChange={selectProject}>
           <SelectTrigger id={`${idPrefix}-project`} aria-label={t('activity.project')}>
@@ -114,7 +114,7 @@ export function ActivityContextFields({ clients, projects, value, onChange, idPr
           </SelectContent>
         </Select>
       </div>
-      <div className="grid gap-2">
+      <div className="grid gap-1.5">
         <Label htmlFor={`${idPrefix}-role`}>{t('work.role')}</Label>
         <Select value={roleValue} onValueChange={(raw) => onChange({ ...value, role: raw === NONE ? null : raw })}>
           <SelectTrigger id={`${idPrefix}-role`} aria-label={t('work.role')}>

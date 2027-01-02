@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daydiff redesign mockup</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #2a2a2e; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif; padding: 40px; display: flex; flex-direction: column; gap: 48px; align-items: center; -webkit-font-smoothing: antialiased; }
+  .caption { color: #c8c8cc; font-size: 14px; width: 1440px; margin-bottom: -36px; }
+
+  /* ---------- tokens ---------- */
+  .win {
+    --bg: #000; --panel: #0d0d0f; --raised: #141417; --hover: rgba(255,255,255,.045); --active: rgba(255,255,255,.075);
+    --line: rgba(255,255,255,.08); --line-strong: rgba(255,255,255,.14);
+    --fg: #ededf0; --muted: #9a9aa3; --faint: #60606a;
+    --accent: #43c2ab; --accent-soft: rgba(67,194,171,.14);
+    --warn: #e2b45c; --warn-soft: rgba(226,180,92,.12);
+    --p-portal: #7b93ff; --p-ops: #d99a4e; --p-personal: #55555e;
+    --btn-bg: #ededf0; --btn-fg: #0b0b0c;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    width: 1440px; height: 900px; border-radius: 12px; overflow: hidden; position: relative;
+    background: var(--bg); color: var(--fg); font-size: 13px; line-height: 18px;
+    display: grid; grid-template-columns: 248px 1fr 392px;
+    box-shadow: 0 0 0 .5px rgba(255,255,255,.18), 0 30px 80px rgba(0,0,0,.5);
+  }
+  .win.light {
+    color-scheme: light;
+    --bg: #ffffff; --panel: #f6f6f7; --raised: #ffffff; --hover: rgba(0,0,0,.04); --active: rgba(0,0,0,.065);
+    --line: #e7e7ea; --line-strong: #d6d6db;
+    --fg: #17171a; --muted: #686872; --faint: #a1a1aa;
+    --accent: #0c7b68; --accent-soft: rgba(12,123,104,.10);
+    --warn: #a86a0b; --warn-soft: rgba(196,130,20,.10);
+    --p-portal: #4f6ef0; --p-ops: #c27a26; --p-personal: #c4c4ca;
+    --btn-bg: #17171a; --btn-fg: #fff;
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.25), 0 30px 80px rgba(0,0,0,.35);
+  }
+  .win.settings { grid-template-columns: 248px 1fr; }
+
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); } .faint { color: var(--faint); }
+  svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i.sm { width: 14px; height: 14px; }
+
+  /* ---------- sidebar ---------- */
+  .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .titlebar { height: 52px; display: flex; align-items: center; padding: 0 14px; gap: 8px; flex: none; }
+  .lights { display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+  .light .lights i { box-shadow: inset 0 0 0 .5px rgba(0,0,0,.15); }
+  .tb-right { margin-left: auto; display: flex; gap: 2px; color: var(--muted); }
+  .iconbtn { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); }
+  .iconbtn:hover, .iconbtn.hov { background: var(--hover); color: var(--fg); }
+
+  .profile { margin: 0 8px 6px; height: 34px; padding: 0 8px; border-radius: 7px; display: flex; align-items: center; gap: 9px; }
+  .profile:hover { background: var(--hover); }
+  .mark { width: 20px; height: 20px; border-radius: 5px; background: var(--fg); display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 4px; }
+  .mark b { display: block; height: 2.5px; border-radius: 2px; background: var(--bg); }
+  .mark b:nth-child(1) { width: 100%; } .mark b:nth-child(2) { width: 62%; } .mark b:nth-child(3) { width: 82%; }
+  .profile .name { font-weight: 600; }
+  .profile .chev { margin-left: auto; color: var(--faint); }
+
+  .search { margin: 0 8px 10px; height: 30px; border-radius: 7px; background: var(--hover); display: flex; align-items: center; gap: 8px; padding: 0 9px; color: var(--faint); }
+  .kbd { margin-left: auto; font-size: 11px; color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 16px; }
+
+  .group { padding: 10px 16px 4px; font-size: 12px; color: var(--faint); display: flex; justify-content: space-between; }
+  .day { margin: 0 8px; height: 30px; border-radius: 6px; display: flex; align-items: center; gap: 10px; padding: 0 8px; color: var(--muted); }
+  .day:hover { background: var(--hover); }
+  .day.sel { background: var(--active); color: var(--fg); }
+  .day .d { flex: 1; }
+  .day .h { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .day.sel .h { color: var(--muted); }
+  .st { width: 14px; display: grid; place-items: center; flex: none; }
+  .st .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .st .ring { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.3px var(--faint); }
+  .st .done { color: var(--faint); }
+  .day .tag { font-size: 11px; color: var(--faint); }
+
+  .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding: 8px; }
+  .navrow { height: 30px; border-radius: 6px; display: flex; align-items: center; gap: 10px; padding: 0 8px; color: var(--muted); }
+  .navrow:hover { background: var(--hover); color: var(--fg); }
+  .side > .navrow { margin: 0 8px; }
+  .navrow.sel { background: var(--active); color: var(--fg); }
+  .sync { display: flex; align-items: center; gap: 8px; padding: 6px 8px 2px; font-size: 12px; color: var(--faint); }
+  .sync .ok { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+  /* ---------- main ---------- */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .top { height: 52px; flex: none; display: flex; align-items: center; padding: 0 16px 0 20px; gap: 6px; border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 14px; font-weight: 600; margin-right: 4px; }
+  .top .sub { color: var(--faint); margin-left: 6px; }
+  .spacer { flex: 1; }
+  .btn { height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg); border: 1px solid var(--line-strong); background: transparent; white-space: nowrap; }
+  .btn.ghost { border-color: transparent; color: var(--muted); }
+  .btn.primary { background: var(--btn-bg); color: var(--btn-fg); border-color: transparent; font-weight: 500; }
+  .btn .k { font-size: 11px; opacity: .55; margin-left: 2px; }
+
+  .scroll { flex: 1; overflow: hidden; padding: 0 0 40px; }
+  .col { max-width: 800px; margin: 0 auto; padding: 0 28px; }
+
+  /* timeline — the one expressive element */
+  .tl { padding: 22px 0 18px; }
+  .tl-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 14px; }
+  .tl-total { font-size: 26px; line-height: 30px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .tl-total small { font-size: 13px; font-weight: 400; color: var(--muted); letter-spacing: 0; margin-left: 8px; }
+  .legend { margin-left: auto; display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
+  .lane { position: relative; height: 34px; border-radius: 6px; background: var(--hover); }
+  .lane .hr { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+  .blk { position: absolute; top: 9px; bottom: 9px; border-radius: 2px; background: var(--c); }
+  .blk.pt { width: 4px !important; }
+  .blk.excl { background: repeating-linear-gradient(135deg, var(--p-personal) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--p-personal); }
+  .now-line { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 1px dashed var(--faint); }
+  .ticks { position: relative; height: 16px; margin-top: 6px; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .ticks span { position: absolute; transform: translateX(-50%); }
+
+  .sec { margin-top: 20px; }
+  .sec-h { display: flex; align-items: center; gap: 8px; height: 32px; }
+  .sec-h h2 { font-size: 13px; font-weight: 600; }
+  .sec-h .cnt { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .sec-h .warn-t { color: var(--warn); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; margin-left: 6px; }
+  .chip-f { height: 24px; padding: 0 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+  .chip-f:hover { background: var(--hover); }
+
+  .list { border-top: 1px solid var(--line); }
+  .row { height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+  .row:hover, .row.hov { background: var(--hover); }
+  .cb { width: 15px; height: 15px; border-radius: 4px; box-shadow: inset 0 0 0 1.3px var(--line-strong); display: grid; place-items: center; flex: none; }
+  .cb.on { background: var(--accent); box-shadow: none; }
+  .cb.on svg { stroke: var(--bg); width: 11px; height: 11px; stroke-width: 2.4; }
+  .row .t { width: 42px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .src { width: 18px; height: 18px; display: grid; place-items: center; flex: none; color: var(--muted); }
+  .src svg { width: 15px; height: 15px; }
+  .row .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .title .via { color: var(--faint); margin-left: 8px; }
+  .key { font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 0 5px; border-radius: 4px; background: var(--hover); line-height: 18px; flex: none; }
+  .row .dur { width: 52px; text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+  .pdot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
+  .row.dim { color: var(--faint); }
+  .row.dim .title { color: var(--faint); }
+
+  /* activities ledger */
+  .ledger-h { display: flex; gap: 12px; padding: 0 8px; height: 28px; align-items: center; font-size: 12px; color: var(--faint); border-top: 1px solid var(--line); }
+  .ledger-h .c1 { flex: 1; } .c-proj { width: 150px; } .c-key { width: 76px; } .c-time { width: 84px; text-align: right; }
+  .arow { min-height: 40px; display: flex; gap: 12px; padding: 0 8px; align-items: center; border-top: 1px solid var(--line); }
+  .arow .c1 { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  .arow .c-proj { color: var(--muted); display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .arow .c-time { font-variant-numeric: tabular-nums; font-weight: 500; }
+  .arow .nokey { color: var(--warn); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+  .exp { border-top: 1px solid var(--line); background: var(--hover); }
+  .exp .arow { border-top: 0; }
+  .detail { padding: 2px 8px 16px 37px; display: grid; grid-template-columns: 1fr 220px; gap: 24px; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--faint); margin-bottom: 5px; }
+  .input { height: 30px; border-radius: 6px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-strong); display: flex; align-items: center; padding: 0 10px; gap: 8px; }
+  .input.focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+  .note { font-size: 12px; color: var(--muted); line-height: 17px; }
+  .note b { color: var(--fg); font-weight: 500; }
+  .stepper { display: flex; align-items: center; height: 30px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--line-strong); background: var(--bg); }
+  .stepper span { width: 30px; display: grid; place-items: center; color: var(--muted); height: 100%; }
+  .stepper .v { flex: 1; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; width: auto; }
+  .presets { display: flex; gap: 4px; margin-top: 6px; }
+  .presets span { font-size: 11.5px; padding: 0 6px; border-radius: 4px; line-height: 20px; color: var(--muted); background: var(--hover); font-variant-numeric: tabular-nums; }
+  .blocker { display: flex; gap: 8px; align-items: flex-start; padding: 7px 10px; border-radius: 6px; background: var(--warn-soft); color: var(--fg); font-size: 12.5px; }
+  .blocker svg { color: var(--warn); margin-top: 1px; }
+
+  /* ---------- output panel ---------- */
+  .out { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .out-top { height: 52px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); }
+  .sel-btn { height: 28px; padding: 0 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .sel-btn:hover { background: var(--hover); }
+  .sel-btn.quiet { font-weight: 400; color: var(--muted); }
+  .sel-btn svg { color: var(--faint); }
+  .aud { display: flex; gap: 2px; padding: 10px 12px 0; flex-wrap: wrap; }
+  .aud span { font-size: 12px; padding: 0 8px; line-height: 24px; border-radius: 6px; color: var(--muted); }
+  .aud span.on { background: var(--active); color: var(--fg); }
+  .doc { flex: 1; overflow: hidden; padding: 18px 22px; font-size: 13px; line-height: 20px; }
+  .doc h3 { font-size: 13px; font-weight: 600; margin: 16px 0 6px; }
+  .doc h3:first-child { margin-top: 0; }
+  .doc ul { padding-left: 16px; }
+  .doc li { margin-bottom: 5px; color: var(--fg); }
+  .doc li::marker { color: var(--faint); }
+  .doc .k { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .out-meta { font-size: 12px; color: var(--faint); padding: 0 22px 10px; display: flex; gap: 6px; align-items: center; }
+  .out-foot { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 6px; align-items: center; }
+  .out-foot .btn { height: 30px; }
+
+  /* ---------- settings ---------- */
+  .back { margin: 0 8px 8px; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 8px; color: var(--muted); border-radius: 6px; }
+  .sgroup { padding: 12px 16px 4px; font-size: 12px; color: var(--faint); }
+  .spage { max-width: 760px; margin: 0 auto; padding: 32px 28px; }
+  .spage h1 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .spage .lede { color: var(--muted); margin-top: 4px; }
+  .box { margin-top: 18px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); background: var(--raised); }
+  .srow { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .srow:first-child { border-top: 0; }
+  .srow .lbl { flex: 1; min-width: 0; }
+  .srow .lbl b { font-weight: 500; display: block; }
+  .srow .lbl .path { font-family: var(--mono); font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; margin-top: 2px; }
+  .srow .lbl small { font-size: 12px; color: var(--muted); display: block; margin-top: 2px; }
+  .srow .meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+  .ico-tile { width: 30px; height: 30px; border-radius: 7px; background: var(--hover); display: grid; place-items: center; color: var(--muted); flex: none; }
+  .ico-tile svg { width: 16px; height: 16px; }
+  .sw { width: 30px; height: 18px; border-radius: 9px; background: var(--line-strong); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+  .sw.on { background: var(--accent); }
+  .sw.on::after { left: 14px; }
+  .box-h { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 30px; }
+  .box-h h2 { font-size: 13px; font-weight: 600; }
+  .box-h p { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 7px; background: var(--hover); }
+  .seg span { padding: 0 10px; line-height: 24px; border-radius: 5px; font-size: 12px; color: var(--muted); }
+  .seg span.on { background: var(--raised); color: var(--fg); box-shadow: 0 0 0 .5px var(--line-strong), 0 1px 2px rgba(0,0,0,.2); }
+  .warnline { color: var(--warn); }
+</style>
+</head>
+<body>
+
+<!-- SVG sprite -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="chev-d" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="chev-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
+    <symbol id="panel-r" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></symbol>
+    <symbol id="undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+    <symbol id="note" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+    <symbol id="eyeoff" viewBox="0 0 24 24"><path d="M10.7 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-2.2 3.3M6.6 6.6C4.3 8 2.7 10.2 2 12c1 2.5 5 7 10 7 1.9 0 3.6-.6 5-1.5"/><path d="M3 3l18 18"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="dl" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></symbol>
+    <symbol id="filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+    <symbol id="alert" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></symbol>
+    <symbol id="more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></symbol>
+    <symbol id="plug" viewBox="0 0 24 24"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"/></symbol>
+    <symbol id="ticket" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/></symbol>
+    <symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="2.5"/><path d="M4 5.5v13c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5v-13M4 12c0 1.4 3.6 2.5 8 2.5s8-1.1 8-2.5"/></symbol>
+    <symbol id="wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-3-3 8-8M14.7 6.3 13 4.6a4 4 0 0 0-5.6 5.6l1.7 1.7"/></symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  </defs>
+</svg>
+
+<!--DAYVIEW-->
+<div class="caption">1 · Day view, dark. Days live in the sidebar; evidence, activities and the output share one screen.</div>
+<div class="win" id="day-dark">
+  <aside class="side">
+    <div class="titlebar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="tb-right"><div class="iconbtn"><svg class="i"><use href="#sidebar"/></svg></div></div>
+    </div>
+    <div class="profile"><div class="mark"><b></b><b></b><b></b></div><span class="name">Work</span><span class="faint">demo</span><svg class="i sm chev"><use href="#chev-d"/></svg></div>
+    <div class="search"><svg class="i sm"><use href="#search"/></svg>Search<span class="kbd">⌘K</span></div>
+
+    <div class="group"><span>This week</span></div>
+    <div class="day"><span class="st"><span class="ring"></span></span><span class="d">Mon 11 Jan</span><span class="tag">Today</span></div>
+    <div class="group"><span>Last week</span><span class="num">21h 05m</span></div>
+    <div class="day sel"><span class="st"><span class="dot"></span></span><span class="d">Fri 8 Jan</span><span class="h">2h 45m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Thu 7 Jan</span><span class="h">6h 20m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Wed 6 Jan</span><span class="h">5h 50m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Tue 5 Jan</span><span class="h">6h 10m</span></div>
+    <div class="day"><span class="st"><span class="ring"></span></span><span class="d">Mon 4 Jan</span><span class="h">—</span></div>
+    <div class="group"><span>Week of 28 Dec</span><span class="num">18h 40m</span></div>
+    <div class="day"><span class="st"><span class="ring"></span></span><span class="d">Fri 1 Jan</span><span class="tag">Holiday</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Thu 31 Dec</span><span class="h">4h 00m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Wed 30 Dec</span><span class="h">7h 15m</span></div>
+
+    <div class="side-foot">
+      <div class="navrow"><svg class="i"><use href="#gear"/></svg>Settings</div>
+      <div class="sync"><span class="ok"></span>5 sources synced at 09:55</div>
+    </div>
+  </aside>
+
+  <section class="main">
+    <div class="top">
+      <div class="iconbtn"><svg class="i"><use href="#chev-l"/></svg></div>
+      <div class="iconbtn"><svg class="i"><use href="#chev-r"/></svg></div>
+      <h1 style="margin-left:6px">Friday, 8 January</h1>
+      <span class="faint">Europe/Bucharest</span>
+      <span class="spacer"></span>
+      <div class="btn ghost"><svg class="i sm"><use href="#undo"/></svg>Undo</div>
+      <div class="btn"><svg class="i sm"><use href="#check"/></svg>Mark day reviewed</div>
+      <div class="iconbtn" style="margin-left:4px"><svg class="i"><use href="#panel-r"/></svg></div>
+    </div>
+
+    <div class="scroll"><div class="col">
+      <div class="tl">
+        <div class="tl-head">
+          <div class="tl-total">2h 45m<small>confirmed from 4 of 5 items</small></div>
+          <div class="legend">
+            <span style="--c:var(--p-portal)"><i></i>Customer Portal</span>
+            <span style="--c:var(--p-ops)"><i></i>Internal Operations</span>
+          </div>
+        </div>
+        <!-- 08:00 → 21:00 = 13h; 1h = 7.6923% -->
+        <div class="lane">
+          <div class="hr" style="left:7.69%"></div><div class="hr" style="left:15.38%"></div><div class="hr" style="left:23.08%"></div><div class="hr" style="left:30.77%"></div><div class="hr" style="left:38.46%"></div><div class="hr" style="left:46.15%"></div><div class="hr" style="left:53.85%"></div><div class="hr" style="left:61.54%"></div><div class="hr" style="left:69.23%"></div><div class="hr" style="left:76.92%"></div><div class="hr" style="left:84.62%"></div><div class="hr" style="left:92.31%"></div>
+          <div class="blk" style="--c:var(--p-portal); left:7.69%; width:3.08%"></div>
+          <div class="blk" style="--c:var(--p-portal); left:19.23%; width:3.08%"></div>
+          <div class="blk pt" style="--c:var(--p-ops); left:30.77%"></div>
+          <div class="blk" style="--c:var(--p-portal); left:46.15%; width:3.85%"></div>
+          <div class="blk excl" style="left:92.31%; width:1.2%"></div>
+        </div>
+        <div class="ticks"><span style="left:0;transform:none">08</span><span style="left:15.38%">10</span><span style="left:30.77%">12</span><span style="left:46.15%">14</span><span style="left:61.54%">16</span><span style="left:76.92%">18</span><span style="left:92.31%">20</span></div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h">
+          <h2>Evidence</h2><span class="cnt">4 of 5 included</span>
+          <span class="spacer"></span>
+          <span class="chip-f">All sources<svg class="i sm"><use href="#chev-d"/></svg></span>
+          <span class="chip-f">All projects<svg class="i sm"><use href="#chev-d"/></svg></span>
+          <div class="iconbtn"><svg class="i sm"><use href="#search"/></svg></div>
+        </div>
+        <div class="list">
+          <div class="row"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">09:00</span><span class="src"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"></path></svg></span><span class="title">Draft the customer portal validation rules for the Northwind pilot</span><span class="key">APP-42</span><span class="dur">24m</span></div>
+          <div class="row hov"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">10:30</span><span class="src"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z" fill="#fff"></path><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z" fill="url(#lobe-icons-codex-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-codex-_R_0_" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"></stop><stop offset=".5" stop-color="#7A9DFF"></stop><stop offset="1" stop-color="#3941FF"></stop></linearGradient></defs></svg></span><span class="title">Review the portal validation draft and find gaps before the workshop</span><span class="key">APP-42</span><span class="dur">24m</span></div>
+          <div class="row"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">12:00</span><span class="src"><svg class="i"><use href="#note"/></svg></span><span class="title">Failed invoice export investigation<span class="via">invoice-export-note.md</span></span><span class="key">OPS-17</span><span class="dur">note</span></div>
+          <div class="row"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">14:00</span><span class="src"><svg class="i"><use href="#cal"/></svg></span><span class="title">Pilot workshop: agree the required fields</span><span class="dur">30m</span></div>
+          <div class="row dim"><span class="cb"></span><span class="t">20:00</span><span class="src"><svg class="i"><use href="#eyeoff"/></svg></span><span class="title">Personal item, hidden by your “personal” rule</span><span class="dur">5m</span></div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h">
+          <h2>Activities</h2><span class="cnt">3</span>
+          <span class="warn-t"><svg class="i sm"><use href="#alert"/></svg>1 has no issue</span>
+        </div>
+        <div class="ledger-h"><span style="width:7px"></span><span class="c1">What you did</span><span class="c-proj">Project</span><span class="c-key">Issue</span><span class="c-time">Time</span></div>
+        <div class="arow"><span class="c1"><span class="pdot" style="--c:var(--p-portal)"></span>Drafted the customer portal validation rules</span><span class="c-proj">Customer Portal</span><span class="c-key"><span class="key">APP-42</span></span><span class="c-time">1h 30m</span></div>
+        <div class="arow"><span class="c1"><span class="pdot" style="--c:var(--p-ops)"></span>Investigated the failed invoice export</span><span class="c-proj">Internal Operations</span><span class="c-key"><span class="key">OPS-17</span></span><span class="c-time">45m</span></div>
+        <div class="exp">
+          <div class="arow"><span class="c1"><span class="pdot" style="--c:var(--p-portal)"></span>Agreed the pilot fields at the workshop</span><span class="c-proj">Customer Portal</span><span class="c-key"><span class="nokey"><svg class="i sm"><use href="#link"/></svg>Link</span></span><span class="c-time">30m</span></div>
+          <div class="detail">
+            <div>
+              <div class="field"><label>Title in outputs</label><div class="input focus">Agreed the pilot fields at the workshop</div></div>
+              <div class="field"><label>Blocker</label><div class="blocker"><svg class="i sm"><use href="#alert"/></svg>Waiting for sample data from Northwind.</div></div>
+              <p class="note">Grouped from <b>1 calendar event</b>. No issue key was found in the event or the attendee note, so this stays unlinked until you pick one.</p>
+            </div>
+            <div>
+              <div class="field"><label>Time</label>
+                <div class="stepper"><span><svg class="i sm"><use href="#minus"/></svg></span><span class="v">30m</span><span><svg class="i sm"><use href="#plus"/></svg></span></div>
+                <div class="presets"><span>15m</span><span>30m</span><span>45m</span><span>1h</span></div>
+              </div>
+              <div class="field"><label>Issue</label><div class="input"><span class="faint">Search issues</span><svg class="i sm faint" style="margin-left:auto"><use href="#chev-d"/></svg></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <aside class="out">
+    <div class="out-top">
+      <div class="sel-btn">Daily update<svg class="i sm"><use href="#chev-d"/></svg></div>
+      <span class="spacer"></span>
+      <div class="sel-btn quiet">Markdown<svg class="i sm"><use href="#chev-d"/></svg></div>
+      <div class="sel-btn quiet">EN<svg class="i sm"><use href="#chev-d"/></svg></div>
+    </div>
+    <div class="doc">
+      <h3>Done</h3>
+      <ul>
+        <li>Drafted the customer portal validation rules <span class="k">APP-42</span>. The draft is ready for the pilot review.</li>
+        <li>Investigated the failed invoice export <span class="k">OPS-17</span>. The fix still needs verification.</li>
+        <li>Agreed the pilot fields at the workshop.</li>
+      </ul>
+      <h3>Next</h3>
+      <ul>
+        <li>Verify the invoice export fix with finance.</li>
+        <li>Walk the pilot team through the validation draft.</li>
+      </ul>
+      <h3>Blocked</h3>
+      <ul>
+        <li>Waiting for sample data from Northwind.</li>
+      </ul>
+    </div>
+    <div class="out-meta"><svg class="i sm"><use href="#shield"/></svg>No times or rates in this output.</div>
+    <div class="out-foot">
+      <div class="btn primary"><svg class="i sm"><use href="#copy"/></svg>Copy<span class="k">⌘⇧C</span></div>
+      <div class="btn"><svg class="i sm"><use href="#dl"/></svg>Save file</div>
+      <span class="spacer"></span>
+      <div class="iconbtn"><svg class="i"><use href="#more"/></svg></div>
+    </div>
+  </aside>
+</div>
+
+<div class="caption">2 · Same screen, light.</div>
+<div class="win light" id="day-light">
+  <aside class="side">
+    <div class="titlebar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="tb-right"><div class="iconbtn"><svg class="i"><use href="#sidebar"/></svg></div></div>
+    </div>
+    <div class="profile"><div class="mark"><b></b><b></b><b></b></div><span class="name">Work</span><span class="faint">demo</span><svg class="i sm chev"><use href="#chev-d"/></svg></div>
+    <div class="search"><svg class="i sm"><use href="#search"/></svg>Search<span class="kbd">⌘K</span></div>
+
+    <div class="group"><span>This week</span></div>
+    <div class="day"><span class="st"><span class="ring"></span></span><span class="d">Mon 11 Jan</span><span class="tag">Today</span></div>
+    <div class="group"><span>Last week</span><span class="num">21h 05m</span></div>
+    <div class="day sel"><span class="st"><span class="dot"></span></span><span class="d">Fri 8 Jan</span><span class="h">2h 45m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Thu 7 Jan</span><span class="h">6h 20m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Wed 6 Jan</span><span class="h">5h 50m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Tue 5 Jan</span><span class="h">6h 10m</span></div>
+    <div class="day"><span class="st"><span class="ring"></span></span><span class="d">Mon 4 Jan</span><span class="h">—</span></div>
+    <div class="group"><span>Week of 28 Dec</span><span class="num">18h 40m</span></div>
+    <div class="day"><span class="st"><span class="ring"></span></span><span class="d">Fri 1 Jan</span><span class="tag">Holiday</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Thu 31 Dec</span><span class="h">4h 00m</span></div>
+    <div class="day"><span class="st"><svg class="i sm done"><use href="#check"/></svg></span><span class="d">Wed 30 Dec</span><span class="h">7h 15m</span></div>
+
+    <div class="side-foot">
+      <div class="navrow"><svg class="i"><use href="#gear"/></svg>Settings</div>
+      <div class="sync"><span class="ok"></span>5 sources synced at 09:55</div>
+    </div>
+  </aside>
+
+  <section class="main">
+    <div class="top">
+      <div class="iconbtn"><svg class="i"><use href="#chev-l"/></svg></div>
+      <div class="iconbtn"><svg class="i"><use href="#chev-r"/></svg></div>
+      <h1 style="margin-left:6px">Friday, 8 January</h1>
+      <span class="faint">Europe/Bucharest</span>
+      <span class="spacer"></span>
+      <div class="btn ghost"><svg class="i sm"><use href="#undo"/></svg>Undo</div>
+      <div class="btn"><svg class="i sm"><use href="#check"/></svg>Mark day reviewed</div>
+      <div class="iconbtn" style="margin-left:4px"><svg class="i"><use href="#panel-r"/></svg></div>
+    </div>
+
+    <div class="scroll"><div class="col">
+      <div class="tl">
+        <div class="tl-head">
+          <div class="tl-total">2h 45m<small>confirmed from 4 of 5 items</small></div>
+          <div class="legend">
+            <span style="--c:var(--p-portal)"><i></i>Customer Portal</span>
+            <span style="--c:var(--p-ops)"><i></i>Internal Operations</span>
+          </div>
+        </div>
+        <!-- 08:00 → 21:00 = 13h; 1h = 7.6923% -->
+        <div class="lane">
+          <div class="hr" style="left:7.69%"></div><div class="hr" style="left:15.38%"></div><div class="hr" style="left:23.08%"></div><div class="hr" style="left:30.77%"></div><div class="hr" style="left:38.46%"></div><div class="hr" style="left:46.15%"></div><div class="hr" style="left:53.85%"></div><div class="hr" style="left:61.54%"></div><div class="hr" style="left:69.23%"></div><div class="hr" style="left:76.92%"></div><div class="hr" style="left:84.62%"></div><div class="hr" style="left:92.31%"></div>
+          <div class="blk" style="--c:var(--p-portal); left:7.69%; width:3.08%"></div>
+          <div class="blk" style="--c:var(--p-portal); left:19.23%; width:3.08%"></div>
+          <div class="blk pt" style="--c:var(--p-ops); left:30.77%"></div>
+          <div class="blk" style="--c:var(--p-portal); left:46.15%; width:3.85%"></div>
+          <div class="blk excl" style="left:92.31%; width:1.2%"></div>
+        </div>
+        <div class="ticks"><span style="left:0;transform:none">08</span><span style="left:15.38%">10</span><span style="left:30.77%">12</span><span style="left:46.15%">14</span><span style="left:61.54%">16</span><span style="left:76.92%">18</span><span style="left:92.31%">20</span></div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h">
+          <h2>Evidence</h2><span class="cnt">4 of 5 included</span>
+          <span class="spacer"></span>
+          <span class="chip-f">All sources<svg class="i sm"><use href="#chev-d"/></svg></span>
+          <span class="chip-f">All projects<svg class="i sm"><use href="#chev-d"/></svg></span>
+          <div class="iconbtn"><svg class="i sm"><use href="#search"/></svg></div>
+        </div>
+        <div class="list">
+          <div class="row"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">09:00</span><span class="src"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"></path></svg></span><span class="title">Draft the customer portal validation rules for the Northwind pilot</span><span class="key">APP-42</span><span class="dur">24m</span></div>
+          <div class="row hov"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">10:30</span><span class="src"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z" fill="#fff"></path><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z" fill="url(#lobe-icons-codex-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-codex-_R_0_" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"></stop><stop offset=".5" stop-color="#7A9DFF"></stop><stop offset="1" stop-color="#3941FF"></stop></linearGradient></defs></svg></span><span class="title">Review the portal validation draft and find gaps before the workshop</span><span class="key">APP-42</span><span class="dur">24m</span></div>
+          <div class="row"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">12:00</span><span class="src"><svg class="i"><use href="#note"/></svg></span><span class="title">Failed invoice export investigation<span class="via">invoice-export-note.md</span></span><span class="key">OPS-17</span><span class="dur">note</span></div>
+          <div class="row"><span class="cb on"><svg class="i"><use href="#check"/></svg></span><span class="t">14:00</span><span class="src"><svg class="i"><use href="#cal"/></svg></span><span class="title">Pilot workshop: agree the required fields</span><span class="dur">30m</span></div>
+          <div class="row dim"><span class="cb"></span><span class="t">20:00</span><span class="src"><svg class="i"><use href="#eyeoff"/></svg></span><span class="title">Personal item, hidden by your “personal” rule</span><span class="dur">5m</span></div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <div class="sec-h">
+          <h2>Activities</h2><span class="cnt">3</span>
+          <span class="warn-t"><svg class="i sm"><use href="#alert"/></svg>1 has no issue</span>
+        </div>
+        <div class="ledger-h"><span style="width:7px"></span><span class="c1">What you did</span><span class="c-proj">Project</span><span class="c-key">Issue</span><span class="c-time">Time</span></div>
+        <div class="arow"><span class="c1"><span class="pdot" style="--c:var(--p-portal)"></span>Drafted the customer portal validation rules</span><span class="c-proj">Customer Portal</span><span class="c-key"><span class="key">APP-42</span></span><span class="c-time">1h 30m</span></div>
+        <div class="arow"><span class="c1"><span class="pdot" style="--c:var(--p-ops)"></span>Investigated the failed invoice export</span><span class="c-proj">Internal Operations</span><span class="c-key"><span class="key">OPS-17</span></span><span class="c-time">45m</span></div>
+        <div class="exp">
+          <div class="arow"><span class="c1"><span class="pdot" style="--c:var(--p-portal)"></span>Agreed the pilot fields at the workshop</span><span class="c-proj">Customer Portal</span><span class="c-key"><span class="nokey"><svg class="i sm"><use href="#link"/></svg>Link</span></span><span class="c-time">30m</span></div>
+          <div class="detail">
+            <div>
+              <div class="field"><label>Title in outputs</label><div class="input focus">Agreed the pilot fields at the workshop</div></div>
+              <div class="field"><label>Blocker</label><div class="blocker"><svg class="i sm"><use href="#alert"/></svg>Waiting for sample data from Northwind.</div></div>
+              <p class="note">Grouped from <b>1 calendar event</b>. No issue key was found in the event or the attendee note, so this stays unlinked until you pick one.</p>
+            </div>
+            <div>
+              <div class="field"><label>Time</label>
+                <div class="stepper"><span><svg class="i sm"><use href="#minus"/></svg></span><span class="v">30m</span><span><svg class="i sm"><use href="#plus"/></svg></span></div>
+                <div class="presets"><span>15m</span><span>30m</span><span>45m</span><span>1h</span></div>
+              </div>
+              <div class="field"><label>Issue</label><div class="input"><span class="faint">Search issues</span><svg class="i sm faint" style="margin-left:auto"><use href="#chev-d"/></svg></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+  </section>
+
+  <aside class="out">
+    <div class="out-top">
+      <div class="sel-btn">Daily update<svg class="i sm"><use href="#chev-d"/></svg></div>
+      <span class="spacer"></span>
+      <div class="sel-btn quiet">Markdown<svg class="i sm"><use href="#chev-d"/></svg></div>
+      <div class="sel-btn quiet">EN<svg class="i sm"><use href="#chev-d"/></svg></div>
+    </div>
+    <div class="doc">
+      <h3>Done</h3>
+      <ul>
+        <li>Drafted the customer portal validation rules <span class="k">APP-42</span>. The draft is ready for the pilot review.</li>
+        <li>Investigated the failed invoice export <span class="k">OPS-17</span>. The fix still needs verification.</li>
+        <li>Agreed the pilot fields at the workshop.</li>
+      </ul>
+      <h3>Next</h3>
+      <ul>
+        <li>Verify the invoice export fix with finance.</li>
+        <li>Walk the pilot team through the validation draft.</li>
+      </ul>
+      <h3>Blocked</h3>
+      <ul>
+        <li>Waiting for sample data from Northwind.</li>
+      </ul>
+    </div>
+    <div class="out-meta"><svg class="i sm"><use href="#shield"/></svg>No times or rates in this output.</div>
+    <div class="out-foot">
+      <div class="btn primary"><svg class="i sm"><use href="#copy"/></svg>Copy<span class="k">⌘⇧C</span></div>
+      <div class="btn"><svg class="i sm"><use href="#dl"/></svg>Save file</div>
+      <span class="spacer"></span>
+      <div class="iconbtn"><svg class="i"><use href="#more"/></svg></div>
+    </div>
+  </aside>
+</div>
+
+<div class="caption">3 · Settings as a full page (Sources section), replacing the modal.</div>
+<div class="win settings" id="settings-dark">
+  <aside class="side">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div></div>
+    <div class="back"><svg class="i sm"><use href="#chev-l"/></svg>Back to days</div>
+    <div class="sgroup">Work profile</div>
+    <div class="navrow"><svg class="i"><use href="#sliders"/></svg>General</div>
+    <div class="navrow sel"><svg class="i"><use href="#folder"/></svg>Sources</div>
+    <div class="navrow"><svg class="i"><use href="#users"/></svg>Clients and projects</div>
+    <div class="navrow"><svg class="i"><use href="#shield"/></svg>Privacy rules</div>
+    <div class="sgroup">Connections</div>
+    <div class="navrow"><svg class="i"><use href="#plug"/></svg>Agent providers</div>
+    <div class="navrow"><svg class="i"><use href="#ticket"/></svg>Jira</div>
+    <div class="sgroup">This computer</div>
+    <div class="navrow"><svg class="i"><use href="#db"/></svg>Storage</div>
+    <div class="navrow"><svg class="i"><use href="#wrench"/></svg>Advanced</div>
+  </aside>
+  <section class="main">
+    <div class="top"><span class="spacer"></span><div class="btn ghost"><svg class="i sm"><use href="#globe"/></svg>English</div></div>
+    <div class="scroll">
+      <div class="spage">
+        <h1>Sources</h1>
+        <p class="lede">Folders and files Daydiff reads evidence from. Nothing leaves this computer.</p>
+
+        <div class="box-h">
+          <div><h2>Agent threads</h2><p>Found automatically in the usual locations.</p></div>
+          <div class="btn"><svg class="i sm"><use href="#plus"/></svg>Add source</div>
+        </div>
+        <div class="box">
+          <div class="srow"><div class="ico-tile"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"></path></svg></div><div class="lbl"><b>Claude Code</b><span class="path">fixtures/demo/claude</span></div><div class="meta">2 threads<br><span class="faint">Synced 09:55</span></div><div class="sw on"></div></div>
+          <div class="srow"><div class="ico-tile"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"></path></svg></div><div class="lbl"><b>Claude Code, private folder</b><span class="path">fixtures/demo/private</span></div><div class="meta">1 thread<br><span class="faint">Hidden from outputs</span></div><div class="sw on"></div></div>
+          <div class="srow"><div class="ico-tile"><svg height="15" style="flex:none;line-height:1" viewBox="0 0 24 24" width="15" xmlns="http://www.w3.org/2000/svg"><path d="M19.503 0H4.496A4.496 4.496 0 000 4.496v15.007A4.496 4.496 0 004.496 24h15.007A4.496 4.496 0 0024 19.503V4.496A4.496 4.496 0 0019.503 0z" fill="#fff"></path><path d="M9.064 3.344a4.578 4.578 0 012.285-.312c1 .115 1.891.54 2.673 1.275.01.01.024.017.037.021a.09.09 0 00.043 0 4.55 4.55 0 013.046.275l.047.022.116.057a4.581 4.581 0 012.188 2.399c.209.51.313 1.041.315 1.595a4.24 4.24 0 01-.134 1.223.123.123 0 00.03.115c.594.607.988 1.33 1.183 2.17.289 1.425-.007 2.71-.887 3.854l-.136.166a4.548 4.548 0 01-2.201 1.388.123.123 0 00-.081.076c-.191.551-.383 1.023-.74 1.494-.9 1.187-2.222 1.846-3.711 1.838-1.187-.006-2.239-.44-3.157-1.302a.107.107 0 00-.105-.024c-.388.125-.78.143-1.204.138a4.441 4.441 0 01-1.945-.466 4.544 4.544 0 01-1.61-1.335c-.152-.202-.303-.392-.414-.617a5.81 5.81 0 01-.37-.961 4.582 4.582 0 01-.014-2.298.124.124 0 00.006-.056.085.085 0 00-.027-.048 4.467 4.467 0 01-1.034-1.651 3.896 3.896 0 01-.251-1.192 5.189 5.189 0 01.141-1.6c.337-1.112.982-1.985 1.933-2.618.212-.141.413-.251.601-.33.215-.089.43-.164.646-.227a.098.098 0 00.065-.066 4.51 4.51 0 01.829-1.615 4.535 4.535 0 011.837-1.388zm3.482 10.565a.637.637 0 000 1.272h3.636a.637.637 0 100-1.272h-3.636zM8.462 9.23a.637.637 0 00-1.106.631l1.272 2.224-1.266 2.136a.636.636 0 101.095.649l1.454-2.455a.636.636 0 00.005-.64L8.462 9.23z" fill="url(#lobe-icons-codex-_R_0_)"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="lobe-icons-codex-_R_0_" x1="12" x2="12" y1="3" y2="21"><stop stop-color="#B1A7FF"></stop><stop offset=".5" stop-color="#7A9DFF"></stop><stop offset="1" stop-color="#3941FF"></stop></linearGradient></defs></svg></div><div class="lbl"><b>Codex</b><span class="path">fixtures/demo/codex</span></div><div class="meta">1 thread<br><span class="faint">Synced 09:55</span></div><div class="sw on"></div></div>
+        </div>
+
+        <div class="box-h"><div><h2>Calendar and notes</h2><p>Files you point Daydiff at. Re-read when they change.</p></div></div>
+        <div class="box">
+          <div class="srow"><div class="ico-tile"><svg class="i"><use href="#cal"/></svg></div><div class="lbl"><b>calendar.csv</b><span class="path">fixtures/demo/calendar.csv</span></div><div class="meta">1 event<br><span class="faint">Synced 09:55</span></div><div class="sw on"></div></div>
+          <div class="srow"><div class="ico-tile"><svg class="i"><use href="#note"/></svg></div><div class="lbl"><b>invoice-export-note.md</b><span class="path">fixtures/demo/invoice-export-note.md</span></div><div class="meta">1 note<br><span class="faint">Synced 09:55</span></div><div class="sw on"></div></div>
+        </div>
+
+        <div class="box-h"><div><h2>Index</h2></div></div>
+        <div class="box">
+          <div class="srow"><div class="lbl"><b>Rebuild the index</b><small>Re-import everything from the sources above. Your edits are kept.</small></div><div class="btn">Rebuild</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+
+</body>
+</html>

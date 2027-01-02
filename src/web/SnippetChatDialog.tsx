@@ -59,7 +59,7 @@ export function SnippetChatDialog({
         closeLabel={t('threads.closeConversation')}
         onCloseAutoFocus={(event) => { event.preventDefault(); returnFocusTo?.focus(); }}
       >
-        <header className="shrink-0 border-b border-border px-5 py-4 pr-14 sm:px-6">
+        <header className="shrink-0 border-b border-border py-4 pl-5 pr-14 sm:pl-6">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="neutral">{sourceLabel}</Badge>
             {evidence.project && <Badge variant="outline">{evidence.project}</Badge>}
@@ -68,7 +68,7 @@ export function SnippetChatDialog({
               {formatLocal(evidence.timestamp, state.profile.timezone, locale)}
             </time>
           </div>
-          <DialogTitle className="mt-2.5 text-[20px] leading-snug sm:text-[22px]">{evidence.title}</DialogTitle>
+          <DialogTitle className="mt-2 text-[15px] leading-snug">{evidence.title}</DialogTitle>
           <DialogDescription className="mt-1.5 text-[13.5px]">{t('threads.chatSubtitle')}</DialogDescription>
           <p className="mt-2 text-[12.5px] font-medium text-muted-foreground">
             {t('threads.includedSummary', { included: includedCount, total: parts.length || 1 })}

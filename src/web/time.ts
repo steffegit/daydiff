@@ -26,6 +26,16 @@ export function formatDuration(seconds: number | null | undefined, locale: 'en' 
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
+/** Compact form for dense lists: 2h 45m, 45m, 3h. */
+export function formatCompactDuration(seconds: number | null | undefined): string {
+  if (!seconds) return '0m';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours}h` : `${hours}h ${String(rest).padStart(2, '0')}m`;
+}
+
 function zoneParts(instant: Date, timezone: string): Record<string, number> {
   const formatter = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',

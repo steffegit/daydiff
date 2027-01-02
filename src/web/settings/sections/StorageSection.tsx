@@ -57,17 +57,17 @@ export function StorageSection({ state, settings, updateSettings, onClose, onCha
       <SectionHeader title={t('settings.storage.title')} subtitle={t('settings.storage.subtitle')} />
 
       {storage && (
-        <section className="storage-panel rounded-xl border border-border bg-background/40 p-5">
+        <section className="storage-panel rounded-lg border border-border bg-card p-4">
           <div className="mb-4 flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Database className="size-4" /></span>
-            <h3 className="text-[15px] font-semibold">{t('modal.storageTitle')}</h3>
+            <Database className="size-4 text-muted-foreground" />
+            <h3 className="text-[13px] font-semibold">{t('modal.storageTitle')}</h3>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border border-border bg-card px-3.5 py-3">
+            <div>
               <span className="block text-[12.5px] text-muted-foreground">{t('modal.totalOnDisk')}</span>
               <strong className="mt-0.5 block text-[20px] font-semibold tabular-nums">{formatBytes(storage.totalBytes)}</strong>
             </div>
-            <div className="rounded-lg border border-border bg-card px-3.5 py-3">
+            <div>
               <span className="block text-[12.5px] text-muted-foreground">{t('modal.database')}</span>
               <strong className="mt-0.5 block text-[20px] font-semibold tabular-nums">{formatBytes(storage.databaseBytes)}</strong>
             </div>
@@ -79,7 +79,7 @@ export function StorageSection({ state, settings, updateSettings, onClose, onCha
               </p>
             ))}
           </div>
-          <Disclosure title={t('common.advanced')} className="mt-4 bg-card/60" summaryClassName="px-3 py-2 text-[13px]">
+          <Disclosure title={t('common.advanced')} className="mt-4 bg-card" summaryClassName="px-3 py-2 text-[13px]">
             <div className="jira-status-grid grid gap-2 text-[13px] sm:grid-cols-2">
               <span><strong className="mr-1.5 text-muted-foreground">{t('modal.walShm')}</strong> {formatBytes(storage.walBytes)} / {formatBytes(storage.shmBytes)}</span>
               <span><strong className="mr-1.5 text-muted-foreground">{t('modal.journalSync')}</strong> {storage.journalMode} · {storage.synchronous === 1 ? 'NORMAL' : storage.synchronous}</span>
@@ -110,9 +110,9 @@ export function StorageSection({ state, settings, updateSettings, onClose, onCha
         </section>
       )}
 
-      <section className="danger-zone rounded-xl border border-border bg-background/40 p-5">
-        <h3 className="text-[15px] font-semibold">{t('modal.retentionTitle')}</h3>
-        <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('modal.retentionNote')}</p>
+      <section className="danger-zone rounded-lg border border-border bg-card p-4">
+        <h3 className="text-[13px] font-semibold">{t('modal.retentionTitle')}</h3>
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('modal.retentionNote')}</p>
         <div className="inline-form mt-3 flex flex-wrap items-end gap-3">
           <div className="grid min-w-[260px] flex-1 gap-2">
             <Label htmlFor="retention-before">{t('modal.retentionLabel')}</Label>
@@ -139,9 +139,9 @@ export function StorageSection({ state, settings, updateSettings, onClose, onCha
         </div>
       </section>
 
-      <section className="danger-zone rounded-xl border border-border bg-background/40 p-5">
-        <h3 className="text-[15px] font-semibold">{t('modal.rebuildTitle')}</h3>
-        <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('modal.rebuildNote')}</p>
+      <section className="danger-zone rounded-lg border border-border bg-card p-4">
+        <h3 className="text-[13px] font-semibold">{t('modal.rebuildTitle')}</h3>
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('modal.rebuildNote')}</p>
         <Button
           variant="secondary"
           className="mt-3"
@@ -159,15 +159,15 @@ export function StorageSection({ state, settings, updateSettings, onClose, onCha
         </Button>
       </section>
 
-      <section className="danger-zone rounded-xl border border-destructive/30 bg-destructive/5 p-5">
+      <section className="danger-zone rounded-lg border border-destructive/30 bg-destructive/5 p-4">
         <div className="flex items-center gap-2">
           <AlertTriangle className="size-4 text-destructive" />
-          <h3 className="text-[15px] font-semibold text-destructive">{t('modal.purgeTitle')}</h3>
+          <h3 className="text-[13px] font-semibold text-destructive">{t('modal.purgeTitle')}</h3>
         </div>
-        <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted-foreground">{t('modal.purgeNote')}</p>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{t('modal.purgeNote')}</p>
         <div className="inline-check mt-3 flex items-start gap-2.5">
           <Checkbox id="purge-confirm" aria-label={t('modal.purgeConfirm')} checked={purgeConfirm} onCheckedChange={(value) => setPurgeConfirm(value === true)} className="mt-0.5" />
-          <Label htmlFor="purge-confirm" className="cursor-pointer text-[13.5px] font-normal leading-relaxed text-secondary-foreground">{t('modal.purgeConfirm')}</Label>
+          <Label htmlFor="purge-confirm" className="cursor-pointer text-[13px] font-normal leading-relaxed text-secondary-foreground">{t('modal.purgeConfirm')}</Label>
         </div>
         <Button
           variant="destructive"
@@ -186,11 +186,11 @@ export function StorageSection({ state, settings, updateSettings, onClose, onCha
         </Button>
       </section>
 
-      <div className="encryption-note flex items-start gap-3 rounded-xl border border-border bg-muted/30 p-4">
+      <div className="encryption-note flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-4">
         <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div>
-          <strong className="text-[14px] font-semibold">{t('modal.encryptionTitle')}</strong>
-          <p className="mt-1 text-[13.5px] leading-relaxed text-muted-foreground">{t('modal.encryptionNote')}</p>
+          <strong className="text-[13px] font-semibold">{t('modal.encryptionTitle')}</strong>
+          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{t('modal.encryptionNote')}</p>
         </div>
       </div>
     </div>

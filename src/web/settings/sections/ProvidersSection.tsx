@@ -21,12 +21,12 @@ export function ProvidersSection({ state, settings, onChanged, onError, onToast,
         onError={onError}
         onToast={onToast}
       />
-      <section className="rounded-xl border border-border bg-background/40 p-5">
-        <h3 className="text-[15px] font-semibold">{t('settings.providers.defaults')}</h3>
+      <section className="rounded-lg border border-border bg-card p-4">
+        <h3 className="text-[13px] font-semibold">{t('settings.providers.defaults')}</h3>
         {entries.length === 0
-          ? <p className="mt-2 text-[13.5px] text-muted-foreground">{t('settings.providers.noDefaults')}</p>
+          ? <p className="mt-2 text-[13px] text-muted-foreground">{t('settings.providers.noDefaults')}</p>
           : (
-            <dl className="mt-3 space-y-2 text-[13.5px]">
+            <dl className="mt-3 space-y-2 text-[13px]">
               {entries.map(([key, value]) => (
                 <div key={key} className="flex flex-wrap items-center gap-2">
                   <dt className="font-medium text-secondary-foreground">{key}</dt>

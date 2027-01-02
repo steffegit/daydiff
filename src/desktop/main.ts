@@ -37,8 +37,10 @@ async function createWindow(): Promise<void> {
     minHeight: 640,
     show: false,
     title: 'Daydiff',
-    backgroundColor: '#eef1eb',
+    backgroundColor: '#000000',
     autoHideMenuBar: process.platform !== 'darwin',
+    // The web UI draws its own title bar; on macOS the traffic lights sit in its left inset.
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 18 } } : {}),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

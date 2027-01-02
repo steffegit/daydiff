@@ -21,8 +21,8 @@ const slotRegistry: Partial<Record<SettingsSlotId, ComponentType<SettingsSlotPro
 
 /**
  * Optional registration hook so provider/client workspaces can install their
- * settings panel without editing the SettingsDialog internals. Passing `slots`
- * to SettingsDialog still takes precedence.
+ * settings panel without editing the SettingsPage internals. Passing `slots`
+ * to the settings page still takes precedence.
  */
 export function registerSettingsSlot(id: SettingsSlotId, component: ComponentType<SettingsSlotProps>): void {
   slotRegistry[id] = component;

@@ -12,13 +12,13 @@ export function Disclosure({ title, children, className, contentClassName, summa
   icon?: ReactNode;
 }) {
   return (
-    <details data-disclosure className={cn('group rounded-xl border border-border bg-card', className)} open={defaultOpen || undefined}>
-      <summary className={cn('flex items-center gap-2 rounded-xl px-4 py-3 text-[14px] font-medium text-secondary-foreground transition-colors hover:bg-accent/60', summaryClassName)}>
-        <ChevronRight className="disclosure-chevron size-4 shrink-0 text-muted-foreground" />
+    <details data-disclosure className={cn('group rounded-lg border border-border', className)} open={defaultOpen || undefined}>
+      <summary className={cn('flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px] text-muted-foreground transition-colors hover:text-foreground', summaryClassName)}>
+        <ChevronRight className="disclosure-chevron size-3.5 shrink-0 text-faint" />
         {icon}
         <span className="min-w-0 flex-1">{title}</span>
       </summary>
-      <div className={cn('px-4 pb-4 pt-1', contentClassName)}>{children}</div>
+      <div className={cn('px-3 pb-3 pt-0.5', contentClassName)}>{children}</div>
     </details>
   );
 }

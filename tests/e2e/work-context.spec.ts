@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-const ROUTE = '/?token=e2e-token&profile=work&demo=1';
+const ROUTE = '/?token=e2e-token&profile=work&demo=1&date=2027-01-08';
 
 async function choose(page: Page, trigger: Locator, option: string): Promise<void> {
   await trigger.click();
@@ -16,7 +16,7 @@ test('client and project selectors filter work, show client badges, and expose a
   await expect(clientFilter).toBeVisible();
   await expect(projectFilter).toBeVisible();
 
-  const cardWith = (title: string | RegExp) => page.locator('.activity-card').filter({ has: page.locator('h3', { hasText: title }) });
+  const cardWith = (title: string | RegExp) => page.locator('.activity-card').filter({ has: page.locator('.activity-title', { hasText: title }) });
   const portal = cardWith(/Drafted .*customer portal validation rules/);
   await expect(portal.locator('.client-chip')).toContainText('Northwind');
   await expect(cardWith('Investigated the failed invoice export').locator('.client-chip')).toContainText('Internal');
@@ -28,7 +28,7 @@ test('client and project selectors filter work, show client badges, and expose a
   await expect(clientFilter).toContainText('Northwind');
   await expect(page.locator('.activity-card')).toHaveCount(2);
   await expect(cardWith('Investigated the failed invoice export')).toHaveCount(0);
-  await expect(page.locator('.date-caption')).toContainText('2 h confirmed');
+  await expect(page.locator('.day-total')).toHaveText('2h');
   await projectFilter.click();
   expect(await page.getByRole('option').allTextContents()).toEqual(['All projects', 'Customer Portal']);
   await page.getByRole('option', { name: 'Customer Portal' }).click();
@@ -38,14 +38,14 @@ test('client and project selectors filter work, show client badges, and expose a
   await choose(page, clientFilter, 'Internal');
   await expect(page.locator('.activity-card')).toHaveCount(1);
   await expect(cardWith('Investigated the failed invoice export')).toHaveCount(1);
-  await expect(page.locator('.date-caption')).toContainText('45 min confirmed');
+  await expect(page.locator('.day-total')).toHaveText('45m');
 
   // Back to all clients.
   await choose(page, clientFilter, 'All clients');
   await expect(page.locator('.activity-card')).toHaveCount(3);
 
   // Activity editor exposes client, project and role selectors without disabling providers.
-  await portal.getByRole('button', { name: 'Edit title, outcome & details' }).click();
+  await portal.locator('.activity-row').click();
   await expect(portal.getByRole('combobox', { name: 'Client', exact: true })).toContainText('Northwind');
   await expect(portal.getByRole('combobox', { name: 'Project', exact: true })).toContainText('Customer Portal');
   await expect(portal.getByRole('combobox', { name: 'Role', exact: true })).toContainText('Full stack');
@@ -61,10 +61,14 @@ test('client and project selectors filter work, show client badges, and expose a
   await expect(dialog).toBeHidden();
 
   // Romanian localization of the new work context controls.
-  await page.getByTestId('language-select').click();
-  await page.getByRole('option', { name: 'Română' }).click();
+  const switchLanguage = async (name: string): Promise<void> => {
+    await page.locator('.settings-button').click();
+    await page.getByTestId('settings-language-select').click();
+    await page.getByRole('option', { name }).click();
+    await page.locator('.settings-back').click();
+  };
+  await switchLanguage('Română');
   await expect(page.locator('.work-context-bar')).toContainText('Toți clienții');
   await expect(page.locator('.work-context-bar').getByRole('button', { name: 'Clienți și proiecte' })).toBeVisible();
-  await page.getByTestId('language-select').click();
-  await page.getByRole('option', { name: 'English' }).click();
+  await switchLanguage('English');
 });

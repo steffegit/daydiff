@@ -85,7 +85,7 @@ export function databaseStorageStats(db: Sqlite, path: string | null): StorageSt
   const notes: string[] = [
     'Daydiff stores redacted excerpts, reviewed activity metadata, time/policy rows, reports and delivery journals — not original transcripts.',
     'Agent snippets are capped per thread; original source files remain the full record and are never deleted.',
-    'WAL is bounded by auto-checkpoint and journal_size_limit; UNKNOWN/FAILED Jira and old reports remain until user retention/cleanup.',
+    'WAL is bounded by auto-checkpoint and journal_size_limit; the Jira worklog journal and old reports remain until user retention/cleanup.',
   ];
   if (freelistPages > 0) notes.push(`${freelistPages} free pages can be reclaimed with "daydiff compact --vacuum".`);
   return {

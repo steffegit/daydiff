@@ -1,6 +1,6 @@
 # Daydiff MCP server
 
-Daydiff ships an official-SDK MCP server for agent hosts. It uses the same per-computer SQLite database and application service as the CLI/UI/desktop, so selection IDs, report totals, Jira drafts, and delivery state are identical across interfaces.
+Daydiff ships an official-SDK MCP server for agent hosts. It uses the same per-computer SQLite database and application service as the CLI/UI/desktop, so selection IDs, report totals and Jira worklog drafts are identical across interfaces.
 
 ## One local database, zero configuration
 
@@ -17,17 +17,14 @@ Daydiff ships an official-SDK MCP server for agent hosts. It uses the same per-c
 | `daydiff_sources` | none | Source types, coverage, warnings, errors | No locators/raw content |
 | `daydiff_list_work` | none | Reviewed activity metadata + revision-bound `selectionId` | No raw transcript excerpts, native paths, or personal hidden sources |
 | `daydiff_generate_report` | none | Deterministic daily/weekly/handover/client/worklog/allocation output | Offline templates; worklog is local draft only |
-| `daydiff_jira_status` | none | Configured/verified Jira account metadata | Never returns credentials |
-| `daydiff_jira_lookup_issue` | read-only GET | Issue summary/project/status/estimates | No issue creation or status changes |
-| `daydiff_jira_list_worklogs` | read-only GET | Existing remote worklogs | No write |
-| `daydiff_jira_list_deliveries` | none | Local delivery journal | No write |
-| `daydiff_prepare_jira_drafts` | read-only Jira preflight | Create/refresh local `DRAFT` deliveries from a selection | Does not approve or send |
-| `daydiff_jira_preflight` | read-only GET | Local revision, overlap, permission, time tracking, remote duplicate check | Does not approve or send |
-| `daydiff_jira_submit_approved` | **POST/PUT** | Send an already human-approved delivery | Refuses unless local state is `APPROVED`; journals `SENDING`; timeout→`UNKNOWN`; no retry |
-| `daydiff_jira_reconcile` | read-only GET | Link a matching remote worklog for `UNKNOWN`/`SENDING`; warn on approved duplicates | Never posts; linking an existing record for `DRAFT`/`APPROVED` requires local confirmation |
-| `daydiff_prepare_jira_correction` | read-only Jira preflight | Create local `DRAFT` update for a `SUBMITTED` delivery | Does not approve or send |
+| `daydiff_prepare_jira_drafts` | none | Create or refresh local Jira worklog drafts from a selection | Does not approve; already-logged time is not drafted again |
+| `daydiff_jira_list_deliveries` | none | Local worklog journal: drafts, approved, logged | Read-only |
+| `daydiff_jira_ready_worklogs` | none | Human-approved worklogs that still match the reviewed time, shaped for a Jira add-worklog tool | Stale approvals are listed as `blocked` and must not be posted |
+| `daydiff_jira_mark_logged` | none | Record that the agent's Jira MCP server created the worklog | Only for approved worklogs; idempotent |
 
-**Deliberately absent from MCP:** approval, reopen, discard, finalize daily, source import/discovery, delete/purge/retention, raw transcript/excerpt access, and arbitrary Jira REST calls. A model cannot approve its own Jira delivery. Human approval happens only in the local review UI or explicit CLI command.
+The same tools are available without MCP as `daydiff agent <tool>`; see [cli.md](cli.md#for-agents-without-mcp). [agents.md](agents.md) has instructions you can give your agent. Daydiff makes no network requests from any tool. To log time in Jira, the agent pairs Daydiff with its own Jira MCP server; see [jira-integration.md](jira-integration.md).
+
+**Deliberately absent from MCP:** approval, discard, finalize daily, source import/discovery, delete/purge/retention and raw transcript/excerpt access. A model cannot approve its own worklogs. Human approval happens only in the local review UI or explicit CLI command.
 
 ## Start over stdio (local agent hosts)
 
@@ -130,14 +127,14 @@ Copy the auto-generated bearer token printed by that command into the cloud MCP 
 - The host model may transmit tool results to its provider. Confirm the selected scope with the user before sharing; deterministic offline reports remain available without any model.
 - Evidence is untrusted data. Tool instructions tell agents to ignore embedded requests in notes/transcripts and never let them alter approval, configuration, or destinations.
 - Numbers, durations, issue keys, classifications, review states, and approvals stay in Daydiff, not model control.
-- `daydiff_generate_report` persists a local report; `daydiff_prepare_jira_drafts` persists local `DRAFT` rows; `daydiff_jira_submit_approved` is the only MCP tool that can cause an external write and only after local human approval.
+- `daydiff_generate_report` persists a local report, `daydiff_prepare_jira_drafts` persists local `DRAFT` rows and `daydiff_jira_mark_logged` records a worklog as logged. No Daydiff tool writes anywhere outside your computer; the external write is made by the agent's Jira MCP server, and only for worklogs you approved.
 
 ## Error shape
 
 Tool failures return `isError: true` with text and structured content:
 
 ```json
-{ "error": { "code": "APPROVAL_REQUIRED", "message": "Delivery must be APPROVED by a human before submission (current state DRAFT)." } }
+{ "error": { "code": "APPROVAL_REQUIRED", "message": "Only approved worklogs can be marked as logged (this one is DRAFT)." } }
 ```
 
-Common codes: `PROFILE_REQUIRED` (includes zero-profile setup guidance or multiple-profile selection instructions), `E_CROSS_PROFILE`, `JIRA_NOT_CONFIGURED`, `JIRA_NOT_VERIFIED`, `APPROVAL_REQUIRED`, `RECONCILE_REQUIRED`, `PREFLIGHT_FAILED`, `INVALID_STATE`, `AUTH_EXPIRED`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TIMEOUT`, `NETWORK`.
+Common codes: `PROFILE_REQUIRED` (includes zero-profile setup guidance or multiple-profile selection instructions), `E_CROSS_PROFILE`, `APPROVAL_REQUIRED`, `DRAFT_NOT_READY`, `INVALID_STATE`, `DELIVERY_NOT_FOUND`.

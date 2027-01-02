@@ -21,10 +21,12 @@ export interface DatePickerProps {
   className?: string;
   triggerClassName?: string;
   clearable?: boolean;
+  /** Replaces the default short date label on the trigger. */
+  label?: string;
 }
 
 export function DatePicker({
-  value, onChange, onClear, timezone, locale, ariaLabel, id, placeholder, disabled, className, triggerClassName, clearable = true,
+  value, onChange, onClear, timezone, locale, ariaLabel, id, placeholder, disabled, className, triggerClassName, clearable = true, label,
 }: DatePickerProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -46,18 +48,18 @@ export function DatePicker({
             disabled={disabled}
             aria-label={ariaLabel}
             data-testid={id ? `date-picker-${id}` : 'date-picker-trigger'}
-            className={cn('justify-start gap-2.5 px-3.5 font-medium', triggerClassName)}
+            className={cn('justify-start gap-2 px-2.5 font-normal', triggerClassName)}
           >
-            <CalendarDays className="size-[18px] text-muted-foreground" />
+            <CalendarDays className="size-3.5 text-muted-foreground" />
             <span className={cn('min-w-0 flex-1 truncate text-left', !valid && 'text-muted-foreground')}>
-              {valid ? formatDateLabel(value, locale) : (placeholder ?? t('date.placeholder'))}
+              {valid ? (label ?? formatDateLabel(value, locale)) : (placeholder ?? t('date.placeholder'))}
             </span>
-            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+            <ChevronDown className="size-3.5 shrink-0 text-faint" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-auto p-3">
+        <PopoverContent className="w-auto p-2.5">
           <Calendar value={valid ? value : undefined} onSelect={choose} timezone={timezone} locale={locale} />
-          <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
+          <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
             {clearable ? (
               <Button
                 variant="ghost"
