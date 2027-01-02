@@ -29,7 +29,7 @@ export function SourcesSection({ state, onChanged, onError, onToast }: SettingsS
   const [consent, setConsent] = useState(false);
   const [preview, setPreview] = useState<{ available: boolean; summary: string; wouldAccess: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [candidates, setCandidates] = useState<Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }>>([]);
+  const [candidates, setCandidates] = useState<Array<{ type: SourceType; locator: string; displayPath: string; available: boolean; summary: string; wouldAccess: string[] }>>([]);
 
   useEffect(() => {
     void api<{ candidates: typeof candidates }>(`/api/discover?profileId=${encodeURIComponent(state.profile.id)}`)
@@ -124,17 +124,11 @@ export function SourcesSection({ state, onChanged, onError, onToast }: SettingsS
               <div key={`${candidate.type}:${candidate.locator}`} className="discovery-row flex flex-wrap items-center gap-3 px-4 py-3">
                 <SourceIcon type={candidate.type} className="size-4 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
                     <strong className="font-medium">{sourceTypeLabel(candidate.type)}</strong>
-                    <span className={cn('text-[12px]', candidate.available ? 'text-success' : 'text-faint')}>
-                      {candidate.available ? t('modal.available') : t('modal.notFound')}
-                    </span>
+                    <code className="break-all font-mono text-[12px] text-secondary-foreground" title={candidate.locator}>{candidate.displayPath}</code>
                   </div>
                   <p className="text-[12px] leading-relaxed text-muted-foreground">{candidate.summary}</p>
-                  <details className="mt-0.5">
-                    <summary className="cursor-pointer text-[12px] text-faint hover:text-muted-foreground">{t('common.technicalDetails')}</summary>
-                    <code className="mt-1 block break-all font-mono text-[11.5px] text-muted-foreground">{candidate.locator}</code>
-                  </details>
                 </div>
                 <Button variant="secondary" size="sm" onClick={() => { setType(candidate.type); setLocator(candidate.locator); setPreview(null); setConsent(false); }}>
                   <MapPin />

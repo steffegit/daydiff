@@ -6,7 +6,7 @@ import { emptyCoverage } from '../index/repository.js';
 import { digest } from '../util/id.js';
 import {
   addPart, buildRecords, contentText, createProviderAdapter, fileMtimeIso, jsonlLines, normalizeTimestamp,
-  type ParsedPart, type PartGroups,
+  type ParsedPart, type PartGroups, setGroupInfo,
 } from './agentProviders.js';
 import type { ReadResult, SourceAdapter } from './types.js';
 
@@ -147,6 +147,7 @@ function readCursor(locator: string): ReadResult {
         untimed.push(...found);
       }
       if (untimed.length === 0) continue;
+      setGroupInfo(groups, composerId, { title: composer.name }, path);
       // Newer bubbles carry their own time; older ones fall back to the chat's start and end.
       const spread = spreadMessages(untimed, created, updated);
       for (const [index, message] of untimed.entries()) {
@@ -300,6 +301,7 @@ function readGemini(locator: string): ReadResult {
       continue;
     }
     let sessionId: string | null = null;
+    let sessionSummary: unknown;
     let messages: GeminiMessage[] = [];
     if (file.endsWith('.jsonl')) {
       const applied = applyGeminiLines(raw, file, warnings);
@@ -310,6 +312,7 @@ function readGemini(locator: string): ReadResult {
       try {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId : null;
+        sessionSummary = parsed.summary;
         messages = Array.isArray(parsed.messages) ? parsed.messages.filter((item) => item && typeof item === 'object') as GeminiMessage[] : [];
       } catch {
         quarantined += 1;
@@ -318,6 +321,7 @@ function readGemini(locator: string): ReadResult {
       }
     }
     const session = sessionId || basename(file).replace(/\.jsonl?$/, '');
+    if (sessionSummary !== undefined) setGroupInfo(groups, session, { title: sessionSummary }, locator);
     for (const [index, message] of messages.entries()) {
       const actor = geminiActor(message.type);
       const text = contentText(message.content);
@@ -371,6 +375,42 @@ function aiderFiles(locator: string): string[] {
   };
   walk(locator, 0);
   return result.sort();
+}
+
+const AIDER_PROBE_DIRECTORIES = 5_000;
+const AIDER_PROBE_TTL_MS = 60_000;
+const aiderProbeCache = new Map<string, { at: number; found: boolean }>();
+
+/**
+ * Whether a folder holds any Aider history, stopping at the first file. A code folder that
+ * merely exists is not an Aider history; this keeps it from being offered as one.
+ */
+export function hasAiderHistory(locator: string): boolean {
+  const cached = aiderProbeCache.get(locator);
+  if (cached && Date.now() - cached.at < AIDER_PROBE_TTL_MS) return cached.found;
+  let found = false;
+  try {
+    if (statSync(locator).isFile()) found = true;
+    else {
+      let visited = 0;
+      const walk = (directory: string, depth: number): void => {
+        if (found || depth > AIDER_MAX_DEPTH || visited >= AIDER_PROBE_DIRECTORIES) return;
+        visited += 1;
+        let entries;
+        try { entries = readdirSync(directory, { withFileTypes: true }); } catch { return; }
+        if (entries.some((entry) => entry.isFile() && entry.name === AIDER_HISTORY_FILE)) { found = true; return; }
+        for (const entry of entries) {
+          if (found) return;
+          if (!entry.isDirectory() || AIDER_SKIP.has(entry.name)) continue;
+          if (entry.name.startsWith('.') && entry.name !== '.config') continue;
+          walk(join(directory, entry.name), depth + 1);
+        }
+      };
+      walk(locator, 0);
+    }
+  } catch { found = false; }
+  aiderProbeCache.set(locator, { at: Date.now(), found });
+  return found;
 }
 
 /** Aider writes its start line in the machine's local time, without an offset. */
@@ -522,9 +562,10 @@ function readZed(locator: string): ReadResult {
     const columns = new Set((db.prepare('PRAGMA table_info(threads)').all() as Array<{ name: string }>).map((row) => row.name));
     if (!columns.has('data') || !columns.has('updated_at')) return missing(`${basename(path)}: unsupported Zed threads database`);
     const created = columns.has('created_at') ? 'created_at' : 'NULL';
+    const summary = columns.has('summary') ? 'summary' : 'NULL';
     const since = windowStart();
-    const rows = db.prepare(`SELECT id, updated_at, ${created} AS created_at, data_type, data FROM threads`).iterate() as Iterable<{
-      id: string; updated_at: string; created_at: string | null; data_type: string; data: Buffer | string;
+    const rows = db.prepare(`SELECT id, updated_at, ${created} AS created_at, ${summary} AS summary, data_type, data FROM threads`).iterate() as Iterable<{
+      id: string; updated_at: string; created_at: string | null; summary: string | null; data_type: string; data: Buffer | string;
     }>;
     for (const row of rows) {
       const updated = normalizeTimestamp(row.updated_at);
@@ -543,6 +584,9 @@ function readZed(locator: string): ReadResult {
       for (const part of spreadMessages(zedMessages(thread), start, updated)) {
         addPart(groups, row.id, { ...part, dedupeKey: `${row.id}:${part.id}` }, path, path);
       }
+      // Zed names a thread "New Thread" until it has summarised it.
+      const name = [row.summary, thread.title, thread.summary].find((value) => typeof value === 'string' && value.trim() && value !== 'New Thread');
+      if (groups.has(row.id)) setGroupInfo(groups, row.id, { title: name }, path);
     }
   } catch (error) {
     warnings.push(`${basename(path)}: could not read Zed threads (${errorText(error)})`);
@@ -587,13 +631,21 @@ export const geminiCliAdapter = withCount(createProviderAdapter(
   'Gemini CLI data directory is missing or unreadable',
 ), countGemini);
 
-export const aiderAdapter = withCount(createProviderAdapter(
+const aiderBase = withCount(createProviderAdapter(
   'aider',
   'aider-history-1.0',
   'Finds .aider.chat.history.md files in the chosen folder and reads them into redacted threads.',
   readAider,
   'Aider folder is missing or unreadable',
 ), countAider);
+
+export const aiderAdapter: SourceAdapter = {
+  ...aiderBase,
+  preview(locator, context) {
+    const preview = aiderBase.preview(locator, context);
+    return { ...preview, available: preview.available && hasAiderHistory(locator) };
+  },
+};
 
 export const zedAdapter = withCount(createProviderAdapter(
   'zed',

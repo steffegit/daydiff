@@ -136,6 +136,8 @@ export interface ProviderCandidate {
   kind: 'directory' | 'file' | 'location';
   available: boolean;
   authorized: boolean;
+  /** The path with the home folder shown as ~, for display. */
+  displayPath: string;
 }
 
 export interface ProviderSourceSummary {

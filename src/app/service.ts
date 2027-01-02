@@ -25,7 +25,7 @@ import { getAdapter } from '../sources/registry.js';
 import { activityExcludedByRules, evidenceExcludedByRules, isExclusionKind } from '../providers/exclusions.js';
 import {
   getProviderDefinition, isInsideProviderHome, isPathAuthorized, matchesProviderCandidate,
-  providerDefinitions, providerPathContext, providerStatuses, providerIdForSourceType, requireProviderDefinition,
+  homeRelativePath, onDiskPath, providerDefinitions, providerPathContext, providerStatuses, providerIdForSourceType, requireProviderDefinition,
 } from '../providers/registry.js';
 import { addDays, dayWindow, inHalfOpenRange, localDate, previousWorkingDay, suggestedDailyWindow, zonedDateTimeToUtc } from '../util/time.js';
 import { stableId } from '../util/id.js';
@@ -147,21 +147,28 @@ export class DaydiffService {
     return true;
   }
 
-  discoverSources(profileId: string): Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }> {
+  /**
+   * Locations worth adding as sources: only ones that hold history, not already added, and each
+   * folder once even when two candidate names lead to it (a case-insensitive disk).
+   */
+  discoverSources(profileId: string): Array<{ type: SourceType; locator: string; displayPath: string; available: boolean; summary: string; wouldAccess: string[] }> {
     const profile = this.repo.requireProfile(profileId);
     const context = providerPathContext();
-    const candidates: Array<{ type: SourceType; locator: string; available: boolean; summary: string; wouldAccess: string[] }> = [];
+    const added = new Set(this.repo.listSources(profileId).map((source) => `${source.type}:${onDiskPath(source.locator)}`));
+    const seen = new Set<string>();
+    const candidates: Array<{ type: SourceType; locator: string; displayPath: string; available: boolean; summary: string; wouldAccess: string[] }> = [];
     for (const definition of providerDefinitions()) {
       if (definition.reader.status !== 'local-adapter' || !definition.reader.sourceType) continue;
       const type = definition.reader.sourceType;
       const adapter = getAdapter(type);
       for (const candidate of definition.candidates(context)) {
-        try {
-          const preview = adapter.preview(candidate.path, { timezone: profile.timezone });
-          candidates.push({ type, locator: candidate.path, available: preview.available, summary: preview.summary, wouldAccess: preview.wouldAccess });
-        } catch {
-          candidates.push({ type, locator: candidate.path, available: false, summary: `${definition.label} location is unavailable; enabling requires explicit consent and a readable root.`, wouldAccess: [candidate.path] });
-        }
+        const key = `${type}:${onDiskPath(candidate.path)}`;
+        if (seen.has(key) || added.has(key)) continue;
+        seen.add(key);
+        let preview: { available: boolean; summary: string; wouldAccess: string[] };
+        try { preview = adapter.preview(candidate.path, { timezone: profile.timezone }); } catch { continue; }
+        if (!preview.available) continue;
+        candidates.push({ type, locator: candidate.path, displayPath: homeRelativePath(candidate.path, context.home), ...preview });
       }
     }
     return candidates;

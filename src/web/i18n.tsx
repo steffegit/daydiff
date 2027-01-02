@@ -1174,6 +1174,7 @@ const en = {
   'setup.sessionsPrivate': 'Read on this computer only. Nothing is saved until you start.',
   'setup.messagesOne': '1 message',
   'setup.messagesMany': '{count} messages',
+  'providers.alsoChecked': 'Also checked, nothing found: {paths}',
 } as const;
 
 const ro: Record<TranslationKey, string> = {
@@ -2344,6 +2345,7 @@ const ro: Record<TranslationKey, string> = {
   'setup.sessionsPrivate': 'Citite doar pe acest calculator. Nimic nu se salvează până nu începi.',
   'setup.messagesOne': '1 mesaj',
   'setup.messagesMany': '{count} mesaje',
+  'providers.alsoChecked': 'Verificat și aici, nimic găsit: {paths}',
 };
 
 export type TranslationKey = keyof typeof en;

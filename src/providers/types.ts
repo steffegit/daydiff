@@ -23,6 +23,11 @@ export interface ProviderDefinition {
   cloudChatsAccessible: false;
   reader: ProviderReaderInfo;
   candidates(context: ProviderPathContext): ProviderCandidateDefinition[];
+  /**
+   * For readers that search a general folder (Aider looks through a code folder): whether the
+   * folder actually holds this tool's history. Without it, an existing path counts as found.
+   */
+  hasHistory?(path: string): boolean;
 }
 
 export interface ProviderSourceRecord {
