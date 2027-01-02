@@ -229,9 +229,46 @@
 
 .dd-overlay[data-state="open"] { animation: dd-fade-in 120ms ease-out; }
 .dd-overlay[data-state="closed"] { animation: dd-fade-out 100ms ease-in; }
-.dd-dialog[data-state="open"] { animation: dd-zoom-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.dd-dialog[data-state="open"] { animation: dd-zoom-in 130ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .dd-dialog[data-state="closed"] { animation: dd-zoom-out 100ms ease-in; }
 .dd-pop[data-state="open"] { animation: dd-pop-in 110ms ease-out; }
+
+/* Side panels slide rather than pop. The docked ones animate their width so the day view
+   reflows with them; closed panels turn invisible once the slide ends, so they leave the tab
+   order and screen readers (the inert attribute does the same while they slide). */
+:root { --dd-panel-ease: cubic-bezier(0.2, 0.8, 0.2, 1); --dd-panel-in: 170ms; --dd-panel-out: 140ms; }
+
+.sidebar-slot { width: 248px; overflow: hidden; transition: width var(--dd-panel-in) var(--dd-panel-ease); }
+.sidebar-slot > .app-sidebar { transition: transform var(--dd-panel-in) var(--dd-panel-ease), visibility 0s; }
+.sidebar-slot[data-open="false"] { width: 0; transition-duration: var(--dd-panel-out); }
+.sidebar-slot[data-open="false"] > .app-sidebar {
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform var(--dd-panel-out) var(--dd-panel-ease), visibility 0s linear var(--dd-panel-out);
+}
+
+.drawer-layer .drawer-backdrop { transition: opacity var(--dd-panel-in) ease-out, visibility 0s; }
+.drawer-layer .sidebar-drawer { transition: transform var(--dd-panel-in) var(--dd-panel-ease), visibility 0s; }
+.drawer-layer[data-open="false"] .drawer-backdrop {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--dd-panel-out) ease-in, visibility 0s linear var(--dd-panel-out);
+}
+.drawer-layer[data-open="false"] .sidebar-drawer {
+  transform: translateX(calc(-100% - 24px));
+  visibility: hidden;
+  transition: transform var(--dd-panel-out) var(--dd-panel-ease), visibility 0s linear var(--dd-panel-out);
+}
+
+.output-slot.is-docked { width: 400px; overflow: hidden; transition: width var(--dd-panel-in) var(--dd-panel-ease); }
+.output-slot.is-docked[data-open="false"] { width: 0; transition-duration: var(--dd-panel-out); }
+.output-slot.is-floating { transition: transform var(--dd-panel-in) var(--dd-panel-ease), visibility 0s; }
+.output-slot.is-floating[data-open="false"] { transform: translateX(calc(100% + 24px)); }
+.output-slot[data-open="false"] > * { visibility: hidden; transition: visibility 0s linear var(--dd-panel-out); }
+.output-slot.is-floating[data-open="false"] {
+  visibility: hidden;
+  transition: transform var(--dd-panel-out) var(--dd-panel-ease), visibility 0s linear var(--dd-panel-out);
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -324,31 +361,31 @@ html[data-shell="mac-desktop"] .traffic-pad { padding-left: 96px; }
 }
 @keyframes dd-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
-.animate-expand { animation: dd-expand 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-expand { animation: dd-expand 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .animate-flash { animation: dd-flash 1s ease-out; }
-.animate-badge { animation: dd-badge 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-.animate-rise { animation: dd-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-.animate-shake { animation: dd-shake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+.animate-badge { animation: dd-badge 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-rise { animation: dd-rise 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-shake { animation: dd-shake 300ms cubic-bezier(0.36, 0.07, 0.19, 0.97); }
 
-.need-row { animation: dd-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
-.need-row.is-leaving { animation: dd-leave 150ms ease-in forwards; pointer-events: none; }
-.need-row:nth-child(2) { animation-delay: 30ms; }
-.need-row:nth-child(3) { animation-delay: 60ms; }
-.need-row:nth-child(n + 4) { animation-delay: 90ms; }
+.need-row { animation: dd-rise 150ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.need-row.is-leaving { animation: dd-leave 120ms ease-in forwards; pointer-events: none; }
+.need-row:nth-child(2) { animation-delay: 20ms; }
+.need-row:nth-child(3) { animation-delay: 40ms; }
+.need-row:nth-child(n + 4) { animation-delay: 60ms; }
 
 .timeline-block {
   transform-origin: left center;
-  animation: dd-grow-x 280ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  transition: left 220ms ease, width 220ms ease, opacity 180ms ease, background-color 180ms ease;
+  animation: dd-grow-x 200ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: left 160ms ease, width 160ms ease, opacity 140ms ease, background-color 140ms ease;
 }
-.activity-card { transition: background-color 150ms ease, opacity 150ms ease; }
+.activity-card { transition: background-color 120ms ease, opacity 120ms ease; }
 .activity-card.is-left-out { opacity: 0.72; }
 .activity-card.is-left-out:hover { opacity: 1; }
 
 /* Day list: bars grow to their width, the hover card slides in from the row. */
 @keyframes dd-card-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
-.day-bar-fill { transform-origin: left center; animation: dd-grow-x 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-.day-bar-fill > i { transition: flex-grow 260ms ease, opacity 180ms ease; }
-.day-card-pop[data-state="delayed-open"], .day-card-pop[data-state="instant-open"] { animation: dd-card-in 140ms ease-out; }
-.day-group:nth-child(2) .day-bar-fill { animation-delay: 30ms; }
-.day-group:nth-child(n + 3) .day-bar-fill { animation-delay: 60ms; }
+.day-bar-fill { transform-origin: left center; animation: dd-grow-x 200ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.day-bar-fill > i { transition: flex-grow 180ms ease, opacity 140ms ease; }
+.day-card-pop[data-state="delayed-open"], .day-card-pop[data-state="instant-open"] { animation: dd-card-in 120ms ease-out; }
+.day-group:nth-child(2) .day-bar-fill { animation-delay: 20ms; }
+.day-group:nth-child(n + 3) .day-bar-fill { animation-delay: 40ms; }

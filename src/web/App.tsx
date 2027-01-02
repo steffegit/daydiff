@@ -61,6 +61,14 @@ function monthRange(year: number, monthIndex: number): [string, string] {
   return [`${year}-${pad(monthIndex + 1)}-01`, `${year}-${pad(monthIndex + 1)}-${pad(last)}`];
 }
 
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === 'TEXTAREA' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'range', 'color', 'file'].includes((target as HTMLInputElement).type));
+}
+
 export function App() {
   const [locale, setLocaleState] = useState<Locale>(storedLocale);
   const setLocale = useCallback((next: Locale): void => {
@@ -562,7 +570,7 @@ function AppWorkspace() {
     else setDrawerOpen((value) => !value);
   };
 
-  // App-wide shortcuts. Each is skipped while a text field has focus so typing is never hijacked.
+  // App-wide shortcuts. Modifier shortcuts work everywhere unless they would clash with typing.
   const shortcutsRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   shortcutsRef.current = (event: KeyboardEvent): void => {
     const mod = event.metaKey || event.ctrlKey;
@@ -578,7 +586,8 @@ function AppWorkspace() {
       setPaletteOpen((value) => !value);
       return;
     }
-    if (mod && !event.altKey && !event.shiftKey && event.key === '\\') {
+    // ⌘B / Ctrl+B (⌘\\ still works). On a Mac, Ctrl+B inside a text field moves the caret, so it is left alone there.
+    if (mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === 'b' || event.key === '\\') && !(IS_MAC && !event.metaKey && isTextEntry(event.target))) {
       event.preventDefault();
       toggleSidebar();
       return;
@@ -715,9 +724,9 @@ function AppWorkspace() {
     { id: 'jira', label: t('jira.log'), icon: <Send className="size-3.5" />, run: () => setJiraOpen(true) },
     { id: 'month-report', label: t('month.open'), icon: <FileText className="size-3.5" />, run: () => setReportMonth(date.slice(0, 7)) },
     { id: 'output', label: outputOpen ? t('output.hidePanel') : t('output.showPanel'), icon: <PanelRight className="size-3.5" />, hint: '', run: () => setOutputOpen((value) => !value) },
-    { id: 'sidebar', label: sidebarVisible || drawerOpen ? t('days.hideSidebar') : t('days.showSidebar'), icon: <PanelLeft className="size-3.5" />, hint: settings.preferences.shortcutsEnabled ? '⌘\\' : '', run: toggleSidebar },
+    { id: 'sidebar', label: sidebarVisible || drawerOpen ? t('days.hideSidebar') : t('days.showSidebar'), icon: <PanelLeft className="size-3.5" />, hint: settings.preferences.shortcutsEnabled ? '⌘B' : '', run: toggleSidebar },
     { id: 'theme', label: t('nav.switchTheme', { mode: t(resolved === 'dark' ? 'nav.lightMode' : 'nav.darkMode') }), icon: <Moon className="size-3.5" />, run: () => changeTheme(resolved === 'dark' ? 'light' : 'dark') },
-    { id: 'settings', label: t('nav.settings'), icon: <Settings className="size-3.5" />, hint: settings.preferences.shortcutsEnabled ? '⌘,' : '', run: () => openSettings() },
+    { id: 'settings', label: t('nav.settings'), icon: <Settings className="size-3.5" />, run: () => openSettings() },
   ];
 
   const sidebarProps = {
@@ -735,13 +744,17 @@ function AppWorkspace() {
 
   return (
     <div className="app-shell flex h-dvh overflow-hidden bg-background text-foreground">
-      {sidebarVisible && <Sidebar {...sidebarProps} onCollapse={() => setSidebarHidden(true)} className="w-[248px] shrink-0" />}
+      {!compact && (
+        <div className="sidebar-slot shrink-0" data-open={sidebarVisible} inert={!sidebarVisible}>
+          <Sidebar {...sidebarProps} onCollapse={() => setSidebarHidden(true)} className="h-full w-[248px]" />
+        </div>
+      )}
 
-      {compact && drawerOpen && (
-        <>
-          <div className="drawer-backdrop fixed inset-0 z-40 bg-black/50 animate-fade-in" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
-          <Sidebar {...sidebarProps} onCollapse={() => setDrawerOpen(false)} className="sidebar-drawer fixed inset-y-0 left-0 z-50 w-[min(280px,86vw)] shadow-pop animate-slide-in-left" />
-        </>
+      {compact && (
+        <div className="drawer-layer" data-open={drawerOpen} inert={!drawerOpen}>
+          <div className="drawer-backdrop fixed inset-0 z-40 bg-black/50" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
+          <Sidebar {...sidebarProps} onCollapse={() => setDrawerOpen(false)} className="sidebar-drawer fixed inset-y-0 left-0 z-50 w-[min(280px,86vw)] shadow-pop" />
+        </div>
       )}
 
       <div className="main-column flex min-w-0 flex-1 flex-col">
@@ -755,6 +768,7 @@ function AppWorkspace() {
           theme={resolved}
           outputOpen={outputOpen}
           sidebarHidden={!sidebarVisible}
+          shortcuts={settings.preferences.shortcutsEnabled}
           compact={compact}
           onChangeDate={(next) => { void changeDate(next); }}
           onUndo={() => { void undo(); }}
@@ -803,8 +817,9 @@ function AppWorkspace() {
       </div>
 
       <div
-        className={cn('output-slot min-h-0', wide ? 'w-[400px] shrink-0 border-l border-border' : 'fixed inset-y-0 right-0 z-40 w-[min(420px,100vw)] border-l border-border shadow-pop animate-slide-in-right')}
-        hidden={!outputOpen}
+        className={cn('output-slot min-h-0', wide ? 'is-docked shrink-0' : 'is-floating fixed inset-y-0 right-0 z-40 w-[min(420px,100vw)] border-l border-border shadow-pop')}
+        data-open={outputOpen}
+        inert={!outputOpen}
       >
         <OutputPanel
           state={state}
@@ -812,7 +827,7 @@ function AppWorkspace() {
           selectionId={state.selection.id}
           busy={busy}
           financeEnabled={settings.preferences.financeEnabled}
-          className="h-full"
+          className={cn('h-full', wide && 'w-[400px] border-l border-border')}
           onClose={wide ? undefined : () => setOutputOpen(false)}
           onChanged={reloadCurrent}
           onError={setError}

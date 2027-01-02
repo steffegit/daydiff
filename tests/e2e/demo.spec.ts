@@ -464,6 +464,43 @@ test('an open activity fits beside the sidebar and output panel without sideways
   }
 });
 
+test('Cmd+B and Ctrl+B slide the sidebar away and back, and leave typing alone', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(ROUTE);
+  const sidebar = page.locator('.app-sidebar');
+  const slot = page.locator('.sidebar-slot');
+  await expect(sidebar).toBeVisible();
+
+  await page.keyboard.press('Meta+b');
+  await expect(slot).toHaveAttribute('data-open', 'false');
+  await expect(sidebar).toBeHidden();
+  await expect.poll(() => slot.evaluate((element) => element.getBoundingClientRect().width)).toBe(0);
+  await expect(page.getByRole('button', { name: 'Show sidebar' })).toBeVisible();
+
+  await page.keyboard.press('Control+b');
+  await expect(sidebar).toBeVisible();
+  await expect.poll(() => slot.evaluate((element) => element.getBoundingClientRect().width)).toBe(248);
+
+  // The old shortcut still works.
+  await page.keyboard.press('Meta+Backslash');
+  await expect(sidebar).toBeHidden();
+  await page.getByRole('button', { name: 'Show sidebar' }).click();
+  await expect(sidebar).toBeVisible();
+
+  // On a Mac, Ctrl+B inside a text field moves the caret, so it must not close the sidebar.
+  if (process.platform === 'darwin') {
+    await page.keyboard.press('Meta+k');
+    const search = page.getByRole('dialog').getByRole('combobox').or(page.getByRole('dialog').getByRole('textbox')).first();
+    await search.fill('abc');
+    await page.keyboard.press('Control+b');
+    await page.keyboard.press('Escape');
+    await expect(sidebar).toBeVisible();
+  }
+
+  // The settings shortcut is no longer advertised next to the button.
+  await expect(sidebar.locator('.settings-button')).not.toContainText('⌘,');
+});
+
 test('language setting localizes the full UI in Romanian and persists across reload', async ({ page }) => {
   await page.goto(ROUTE);
   await selectLanguage(page, 'ro');
