@@ -27,3 +27,13 @@ export function Tooltip({ content, children, side = 'bottom' }: { content: React
     </TooltipRoot>
   );
 }
+
+/** A tooltip line with its keyboard shortcut, e.g. "Hide sidebar ⌘B". */
+export function ShortcutLabel({ label, keys }: { label: ReactNode; keys: string }) {
+  return (
+    <span className="flex items-center gap-2">
+      {label}
+      <kbd className="font-sans text-[11px] text-faint">{keys}</kbd>
+    </span>
+  );
+}

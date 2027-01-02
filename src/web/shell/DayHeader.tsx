@@ -1,7 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Loader2, Menu, Moon, PanelLeft, PanelRight, Send, Sun, Undo2 } from 'lucide-react';
 import { Button } from '../components/ui/button.js';
 import { DatePicker } from '../components/ui/date-picker.js';
-import { Tooltip } from '../components/ui/tooltip.js';
+import { ShortcutLabel, Tooltip } from '../components/ui/tooltip.js';
 import { cn } from '../components/ui/utils.js';
 import type { JiraDayState } from '../day/JiraDialog.js';
 import { useI18n } from '../i18n.js';
@@ -18,6 +18,8 @@ interface Props {
   theme: 'dark' | 'light';
   outputOpen: boolean;
   sidebarHidden: boolean;
+  /** Keyboard shortcuts are on, so tooltips name them. */
+  shortcuts?: boolean;
   compact: boolean;
   onChangeDate: (date: string) => void;
   onUndo: () => void;
@@ -30,16 +32,16 @@ interface Props {
 }
 
 export function DayHeader({
-  date, timezone, busy, reviewed, needsCount, jiraState, theme, outputOpen, sidebarHidden, compact,
+  date, timezone, busy, reviewed, needsCount, jiraState, theme, outputOpen, sidebarHidden, shortcuts, compact,
   onChangeDate, onUndo, onConfirm, onReopen, onLogToJira, onToggleTheme, onToggleOutput, onShowSidebar,
 }: Props) {
   const { t, locale } = useI18n();
   const themeLabel = t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') });
   return (
-    <header className={cn('day-header @container/header app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-3', sidebarHidden || compact ? 'traffic-pad' : 'pl-3')}>
+    <header className={cn('day-header @container/header app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-3 transition-[padding] duration-150 ease-out', sidebarHidden || compact ? 'traffic-pad' : 'pl-3')}>
       {sidebarHidden && (
-        <Tooltip content={t('days.showSidebar')}>
-          <Button variant="ghost" size="iconSm" aria-label={t('days.showSidebar')} onClick={onShowSidebar} className="mr-1">
+        <Tooltip content={shortcuts ? <ShortcutLabel label={t('days.showSidebar')} keys="⌘B" /> : t('days.showSidebar')}>
+          <Button variant="ghost" size="iconSm" aria-label={t('days.showSidebar')} onClick={onShowSidebar} className="mr-1 animate-fade-in">
             {compact ? <Menu /> : <PanelLeft />}
           </Button>
         </Tooltip>

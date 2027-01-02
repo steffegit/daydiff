@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { DaySummary, Profile } from '../../contracts.js';
 import { Calendar, type CalendarDayMark } from '../components/ui/calendar.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../components/ui/dropdown-menu.js';
-import { Tooltip, TooltipContent, TooltipRoot, TooltipTrigger } from '../components/ui/tooltip.js';
+import { ShortcutLabel, Tooltip, TooltipContent, TooltipRoot, TooltipTrigger } from '../components/ui/tooltip.js';
 import { cn } from '../components/ui/utils.js';
 import { useI18n, type TFunction } from '../i18n.js';
 import { LogoMark } from '../Icons.js';
@@ -204,7 +204,7 @@ export function Sidebar({
       <div className="app-drag flex h-[52px] shrink-0 items-center gap-2 traffic-pad pr-2">
         <span className="spacer flex-1" />
         {onCollapse && (
-          <Tooltip content={t('days.hideSidebar')}>
+          <Tooltip content={shortcuts ? <ShortcutLabel label={t('days.hideSidebar')} keys="⌘B" /> : t('days.hideSidebar')}>
             <button type="button" aria-label={t('days.hideSidebar')} onClick={onCollapse} className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
               <PanelLeft className="size-4" />
             </button>
@@ -341,7 +341,6 @@ export function Sidebar({
         >
           <Settings className="size-4" />
           <span className="flex-1">{t('nav.settings')}</span>
-          {shortcuts && <kbd className="font-sans text-[11px] text-faint">⌘,</kbd>}
         </button>
       </div>
     </aside>
