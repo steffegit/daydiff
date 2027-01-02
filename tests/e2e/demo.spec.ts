@@ -443,6 +443,27 @@ test('mobile layout keeps review and output usable without horizontal overflow',
   await expect(settings).toBeHidden();
 });
 
+test('an open activity fits beside the sidebar and output panel without sideways scrolling', async ({ page }) => {
+  // 1280px is the narrowest window that docks the output panel next to the sidebar.
+  for (const width of [1024, 1280, 1480]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(ROUTE);
+    await page.locator('.day-header').waitFor();
+    const row = page.locator('[data-activity-id]', { hasText: 'validation rules' }).first();
+    await row.locator('button').first().click();
+    await expect(page.locator('.activity-editor')).toBeVisible();
+    const overflow = await page.evaluate(() => {
+      const workspace = document.querySelector('.workspace')!;
+      const column = document.querySelector('.workspace > div')!.getBoundingClientRect();
+      const sticking = [...document.querySelectorAll('.workspace .activity-sources li, .workspace .activity-editor *')]
+        .filter((element) => element.getBoundingClientRect().right > column.right + 1).length;
+      const header = document.querySelector('.day-header')!;
+      return { workspace: workspace.scrollWidth - workspace.clientWidth, sticking, header: header.scrollWidth - header.clientWidth };
+    });
+    expect(overflow, `width ${width}`).toEqual({ workspace: 0, sticking: 0, header: 0 });
+  }
+});
+
 test('language setting localizes the full UI in Romanian and persists across reload', async ({ page }) => {
   await page.goto(ROUTE);
   await selectLanguage(page, 'ro');

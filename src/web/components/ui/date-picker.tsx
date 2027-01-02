@@ -1,5 +1,5 @@
 import { CalendarDays, ChevronDown } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Locale } from '../../../contracts.js';
 import { useI18n } from '../../i18n.js';
 import { formatDateLabel, parseCalendarDate, todayInTimezone } from '../../time.js';
@@ -22,7 +22,7 @@ export interface DatePickerProps {
   triggerClassName?: string;
   clearable?: boolean;
   /** Replaces the default short date label on the trigger. */
-  label?: string;
+  label?: ReactNode;
 }
 
 export function DatePicker({

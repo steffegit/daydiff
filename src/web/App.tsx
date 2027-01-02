@@ -766,8 +766,8 @@ function AppWorkspace() {
           onShowSidebar={showSidebar}
         />
         {errorBanner}
-        <main className={cn('workspace min-h-0 flex-1 overflow-y-auto', busy && 'is-busy')} aria-busy={busy}>
-          <div className="mx-auto w-full max-w-[820px] px-4 pb-20 sm:px-7">
+        <main className={cn('workspace min-h-0 flex-1 overflow-y-auto overflow-x-hidden', busy && 'is-busy')} aria-busy={busy}>
+          <div className="@container mx-auto w-full max-w-[820px] px-4 pb-20 sm:px-7">
             <DayTimeline
               state={state}
               selectedIds={selectedIds}
