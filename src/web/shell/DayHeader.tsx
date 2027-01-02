@@ -36,7 +36,7 @@ export function DayHeader({
   const { t, locale } = useI18n();
   const themeLabel = t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') });
   return (
-    <header className={cn('day-header app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-3', sidebarHidden || compact ? 'traffic-pad' : 'pl-3')}>
+    <header className={cn('day-header @container/header app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-3', sidebarHidden || compact ? 'traffic-pad' : 'pl-3')}>
       {sidebarHidden && (
         <Tooltip content={t('days.showSidebar')}>
           <Button variant="ghost" size="iconSm" aria-label={t('days.showSidebar')} onClick={onShowSidebar} className="mr-1">
@@ -63,9 +63,14 @@ export function DayHeader({
         ariaLabel={t('top.workDate')}
         className="min-w-0"
         triggerClassName="day-title h-7 max-w-full shrink-0 border-transparent px-1.5 text-[14px] font-semibold hover:bg-accent [&>svg:first-child]:hidden"
-        label={compact ? formatDateLabel(date, locale) : formatFullDateLabel(date, locale)}
+        label={compact ? formatDateLabel(date, locale) : (
+          <>
+            <span className="hidden @3xl/header:inline">{formatFullDateLabel(date, locale)}</span>
+            <span className="@3xl/header:hidden">{formatDateLabel(date, locale)}</span>
+          </>
+        )}
       />
-      <span className="date-caption hidden min-w-0 truncate text-faint lg:inline">{timezone}</span>
+      <span className="date-caption hidden min-w-0 truncate text-faint @3xl/header:inline">{timezone}</span>
       {reviewed ? (
         <span key="confirmed" className="day-state animate-badge ml-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 text-[11.5px] font-medium leading-5 text-brand">
           <Check className="size-3" aria-hidden="true" />{t('day.confirmed')}
@@ -95,7 +100,7 @@ export function DayHeader({
           onClick={onLogToJira}
         >
           {jiraState === 'logged' ? <Check /> : jiraState === 'waiting' ? <Loader2 className="animate-spin [animation-duration:2.4s]" /> : <Send />}
-          <span className={cn(compact && 'sr-only')}>
+          <span className={cn(compact ? 'sr-only' : 'sr-only @2xl/header:not-sr-only')}>
             {jiraState === 'logged' ? t('jira.logged') : jiraState === 'waiting' ? t('jira.waiting') : t('jira.log')}
           </span>
         </Button>

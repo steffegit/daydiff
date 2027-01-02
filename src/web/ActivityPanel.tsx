@@ -84,7 +84,7 @@ function SourceRow({ evidence, timezone, busy, sources, selectedIds, pinnedIds, 
   const via = source?.type === 'text' || source?.type === 'activity-csv' ? fileName(evidence.locator) : null;
   return (
     <li
-      className={cn('source-row group flex h-8 items-center gap-2.5 rounded-md px-1.5 text-[12.5px] hover:bg-accent/60', !checked && 'text-faint', pinned && 'is-pinned')}
+      className={cn('source-row group flex h-8 min-w-0 items-center gap-2.5 rounded-md px-1.5 text-[12.5px] hover:bg-accent/60', !checked && 'text-faint', pinned && 'is-pinned')}
       data-evidence-id={evidence.id}
     >
       <Checkbox
@@ -307,7 +307,7 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
             <span className={cn('activity-title truncate text-[13px]', !included && 'text-faint line-through decoration-faint/60')}>{activity.title}</span>
             {activity.blocker && <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-label={t('activity.blocker')} />}
           </span>
-          <span className="hidden w-[170px] shrink-0 items-center gap-1.5 truncate text-muted-foreground md:flex">
+          <span className="hidden w-[170px] shrink-0 items-center gap-1.5 truncate text-muted-foreground @2xl:flex">
             <span className="truncate">{activity.project ?? t('activity.noProject')}</span>
             {activity.client && <span className="client-chip truncate text-faint" data-client-id={clientEntity?.id ?? ''}>{activity.client}</span>}
           </span>
@@ -351,7 +351,7 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
       )}
 
       {open && (
-        <ul className="activity-sources animate-expand grid gap-px pb-2 pl-[37px] pr-3" aria-label={t('work.sources')}>
+        <ul className="activity-sources animate-expand grid grid-cols-[minmax(0,1fr)] gap-px pb-2 pl-[37px] pr-3" aria-label={t('work.sources')}>
           {dayEvidence.map((evidence) => (
             <SourceRow key={evidence.id} evidence={evidence} timezone={profile.timezone} busy={busy} {...sourceProps} />
           ))}
@@ -362,16 +362,16 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
       {open && (
         <form
           id={fieldId('editor')}
-          className="activity-editor animate-expand grid gap-5 border-t border-border/60 pb-4 pl-[45px] pr-3 pt-3 lg:grid-cols-[minmax(0,1fr)_220px]"
+          className="activity-editor animate-expand grid gap-5 border-t border-border/60 pb-4 pl-[45px] pr-3 pt-3 @2xl:grid-cols-[minmax(0,1fr)_220px]"
           onSubmit={(event) => { event.preventDefault(); void save(); }}
           onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onOpenChange(false); } }}
         >
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3">
+          <div className="@container/fields grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3">
             <div className="grid gap-1.5">
               <Label htmlFor={fieldId('title')}>{t('activity.titleInOutputs')}</Label>
               <Input id={fieldId('title')} required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 @xs/fields:grid-cols-2">
               <div className="grid gap-1.5">
                 <Label htmlFor={fieldId('status')}>{t('activity.outcomeStatus')}</Label>
                 <Select value={draft.status} onValueChange={(value) => setDraft({ ...draft, status: value as ActivityStatus })}>
@@ -384,7 +384,7 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
                 <Input id={fieldId('issue')} className="font-mono text-[12.5px]" value={draft.issue} placeholder={t('activity.issuePlaceholder')} onChange={(event) => setDraft({ ...draft, issue: event.target.value })} />
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 @xs/fields:grid-cols-2 @md/fields:grid-cols-3">
               <ActivityContextFields
                 clients={clients}
                 projects={projects}
@@ -476,7 +476,7 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
             {overlap && <p className="text-[12px] text-warning">{t('activity.overlapUnresolved')}</p>}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 lg:col-span-2">
+          <div className="flex flex-wrap items-center gap-2 @2xl:col-span-2">
             <Button type="submit" variant="primary" size="sm" disabled={localBusy || busy || (!detailsChanged && !timeChanged && !unconfirmed)}>
               {unconfirmed && !detailsChanged ? t('activity.confirmActualTime') : t('activity.saveChanges')}
             </Button>
@@ -484,7 +484,7 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
             <span className="text-[12px] text-faint">{t('activity.originalStored')}</span>
           </div>
 
-          <Disclosure title={t('activity.advanced')} className="border-transparent lg:col-span-2" summaryClassName="px-0 py-1 text-[12.5px]" contentClassName="px-0 pb-0 pt-2">
+          <Disclosure title={t('activity.advanced')} className="border-transparent @2xl:col-span-2" summaryClassName="px-0 py-1 text-[12.5px]" contentClassName="px-0 pb-0 pt-2">
             <div className="space-y-4">
               {entries.length > 0 && (
                 <div className="time-entries">
@@ -503,7 +503,7 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
                 </div>
               )}
               {canSplitMerge && (
-                <div className="split-merge grid gap-4 md:grid-cols-2">
+                <div className="split-merge grid gap-4 @xl:grid-cols-2">
                   <fieldset className="grid content-start gap-2">
                     <legend className="mb-1.5 text-[12px] font-medium text-faint">{singleThread ? t('activity.moveExcerpts') : t('activity.moveEvidence')}</legend>
                     {singleThread && splitPartOptions.map((part) => (
@@ -593,31 +593,31 @@ function ManualAdd({ profileId, timezone, date, clients, projects, defaultClient
     finally { setBusy(false); }
   };
   return (
-    <form className="manual-form grid gap-3 border-t border-border bg-muted px-2 pb-4 pl-[27px] pt-3 sm:grid-cols-6" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      <div className="grid gap-1.5 sm:col-span-4">
+    <form className="manual-form grid gap-3 border-t border-border bg-muted px-2 pb-4 pl-[27px] pt-3 @lg:grid-cols-6" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <div className="grid gap-1.5 @lg:col-span-4">
         <Label htmlFor="manual-title">{t('activity.manualTitle')}</Label>
         <Input id="manual-title" required autoFocus placeholder={t('activity.manualPlaceholder')} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
       </div>
-      <div className="grid gap-1.5 sm:col-span-2">
+      <div className="grid gap-1.5 @lg:col-span-2">
         <Label htmlFor="manual-minutes">{t('activity.minutesOptional')}</Label>
         <Input id="manual-minutes" type="number" min="0" step="0.5" value={form.minutes} onChange={(event) => setForm({ ...form, minutes: event.target.value })} />
       </div>
-      <div className="grid gap-1.5 sm:col-span-2">
+      <div className="grid gap-1.5 @lg:col-span-2">
         <Label htmlFor="manual-status">{t('activity.outcome')}</Label>
         <Select value={form.status} onValueChange={(value) => setForm({ ...form, status: value as ActivityStatus })}>
           <SelectTrigger id="manual-status" aria-label={t('activity.outcome')}><SelectValue /></SelectTrigger>
           <SelectContent>{STATUSES.map((status) => <SelectItem key={status} value={status}>{t(`status.${status}` as 'status.drafted')}</SelectItem>)}</SelectContent>
         </Select>
       </div>
-      <div className="grid gap-1.5 sm:col-span-2">
+      <div className="grid gap-1.5 @lg:col-span-2">
         <Label htmlFor="manual-date">{t('activity.workDate')}</Label>
         <DatePicker id="manual-date" ariaLabel={t('activity.workDate')} value={form.workDate} onChange={(value) => setForm({ ...form, workDate: value })} timezone={timezone} locale={locale} clearable={false} />
       </div>
-      <div className="grid gap-1.5 sm:col-span-2">
+      <div className="grid gap-1.5 @lg:col-span-2">
         <Label htmlFor="manual-issue">{t('activity.issueOptional')}</Label>
         <Input id="manual-issue" className="font-mono text-[12.5px]" value={form.issue} onChange={(event) => setForm({ ...form, issue: event.target.value })} />
       </div>
-      <div className="grid gap-3 sm:col-span-6 sm:grid-cols-3">
+      <div className="grid gap-3 @lg:col-span-6 @lg:grid-cols-3">
         <ActivityContextFields
           clients={clients}
           projects={projects}
@@ -626,7 +626,7 @@ function ManualAdd({ profileId, timezone, date, clients, projects, defaultClient
           onChange={(context) => setForm({ ...form, ...context })}
         />
       </div>
-      <div className="flex items-center gap-2 sm:col-span-6">
+      <div className="flex items-center gap-2 @lg:col-span-6">
         <Button type="submit" variant="primary" size="sm" disabled={busy}>{t('activity.addActivity')}</Button>
         <Button variant="ghost" size="sm" onClick={onClose}>{t('common.cancel')}</Button>
       </div>
@@ -765,7 +765,7 @@ export function ActivityPanel({
       {orphans.length > 0 && (
         <div className="orphan-sources mt-5">
           <SectionHeading title={t('work.otherSources')} meta={<span className="text-faint tabular">{orphans.length}</span>} />
-          <ul className="grid gap-px">
+          <ul className="grid grid-cols-[minmax(0,1fr)] gap-px">
             {orphans.map((evidence) => <SourceRow key={evidence.id} evidence={evidence} timezone={state.profile.timezone} busy={busy} {...sourceProps} />)}
           </ul>
         </div>
