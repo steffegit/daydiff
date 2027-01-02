@@ -15,8 +15,9 @@ Daydiff packages an unsigned Electron desktop shell around the same local server
 
 CI workflows:
 
-- `.github/workflows/ci.yml` — typecheck, Vitest, Playwright e2e and build/demo seed on every PR/main push.
-- `.github/workflows/package.yml` — runs on `workflow_dispatch`, pushes to `main`, and `v*` tags. Builds the matrix above, smoke-tests packaged apps where practical, uploads artifacts, and attaches all artifacts plus `SHA256SUMS.txt` to a GitHub Release for `v*` tags.
+- `.github/workflows/ci.yml` — parallel typecheck, Vitest, and build jobs on every PR; Playwright e2e runs on `main` pushes and manual dispatch. Test reports (JUnit, coverage, Playwright HTML) are uploaded as short-retention artifacts. The synthetic demo (`npm run demo`) stays local-only and is not run in CI.
+- `.github/workflows/security.yml` — gitleaks secret scan (PRs, `main`, weekly) with SARIF upload to code scanning, plus dependency review on PRs.
+- `.github/workflows/package.yml` — runs on `workflow_dispatch` and `v*` tags. Builds the matrix above, smoke-tests packaged apps where practical, uploads artifacts, and attaches all artifacts plus `SHA256SUMS.txt` and a CycloneDX SBOM (`npm sbom`) to a GitHub Release for `v*` tags. Typecheck/tests are not repeated here; CI covers them.
 
 Artifacts are unsigned by design (`CSC_IDENTITY_AUTO_DISCOVERY=false`, mac `identity: null`). You can sign/notarize the DMG or installer yourself; no Apple Developer ID, Windows certificate, or secrets are required to build.
 
