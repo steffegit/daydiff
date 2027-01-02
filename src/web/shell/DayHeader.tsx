@@ -36,7 +36,7 @@ export function DayHeader({
   const { t, locale } = useI18n();
   const themeLabel = t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') });
   return (
-    <header className={cn('day-header app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-3', sidebarHidden && !compact ? 'traffic-pad' : 'pl-3')}>
+    <header className={cn('day-header app-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-border pr-3', sidebarHidden || compact ? 'traffic-pad' : 'pl-3')}>
       {sidebarHidden && (
         <Tooltip content={t('days.showSidebar')}>
           <Button variant="ghost" size="iconSm" aria-label={t('days.showSidebar')} onClick={onShowSidebar} className="mr-1">
