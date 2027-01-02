@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.daydiff.app.calendar</string>
+  <key>CFBundleName</key>
+  <string>Daydiff</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Daydiff reads your meetings to propose time for them. It never changes your calendars.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Daydiff reads your meetings to propose time for them. It never changes your calendars.</string>
+</dict>
+</plist>

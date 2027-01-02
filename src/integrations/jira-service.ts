@@ -153,6 +153,22 @@ export class JiraService {
     return { deliveries: created, warnings };
   }
 
+  /**
+   * The day's worklogs for the app's "Log to Jira" dialog: drafts are created or refreshed from the
+   * reviewed selection, and each one comes with what still blocks it.
+   */
+  dayWorklogs(profileId: string, selectionId: string, locale?: 'en' | 'ro'): { deliveries: Array<JiraDelivery & { issues: JiraValidationIssue[] }>; warnings: string[] } {
+    const { deliveries, warnings } = this.createProposals(profileId, selectionId, locale);
+    const unique = [...new Map(deliveries.map((delivery) => [delivery.id, delivery])).values()];
+    return {
+      deliveries: unique.map((delivery) => ({
+        ...delivery,
+        issues: delivery.state === 'DRAFT' || delivery.state === 'APPROVED' ? this.validate(profileId, delivery.id) : [],
+      })),
+      warnings,
+    };
+  }
+
   /** Checks that the reviewed data behind a worklog still matches what would be posted. */
   validate(profileId: string, deliveryId: string): JiraValidationIssue[] {
     const profile: Profile = this.repo.requireProfile(profileId);

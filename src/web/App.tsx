@@ -1,7 +1,8 @@
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, Moon, PanelLeft, PanelRight, Settings, X } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, FileText, Loader2, Moon, PanelLeft, PanelRight, Send, Settings, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
-  DaySummary, DaySummaryResponse, Evidence, GlobalSettings, GlobalSettingsPatch, Locale, Profile, ReviewState, ThemePreference,
+  DaySummary, DaySummaryResponse, Evidence, GlobalSettings, GlobalSettingsPatch, Locale, NeedItem, Profile, ReviewState, ThemePreference,
+  Activity,
 } from '../contracts.js';
 import { ActivityPanel } from './ActivityPanel.js';
 import { api, hasToken } from './api.js';
@@ -14,14 +15,19 @@ import { Onboarding } from './Onboarding.js';
 import { OutputPanel } from './OutputPanel.js';
 import { SettingsPage } from './settings/SettingsPage.js';
 import { CommandPalette, type PaletteAction } from './shell/CommandPalette.js';
+import type { QuickAdd } from './shell/quickAdd.js';
 import { DayHeader } from './shell/DayHeader.js';
 import { DayTimeline } from './shell/DayTimeline.js';
 import { evidenceActivityMap, projectColorMap } from './shell/projectColors.js';
 import { Sidebar, type DaysView } from './shell/Sidebar.js';
 import { useMediaQuery } from './shell/useMediaQuery.js';
-import { pinnedEvidenceIds, ThreadPanel } from './ThreadPanel.js';
-import { addCalendarDays, todayInTimezone } from './time.js';
+import { addCalendarDays, formatCompactDuration, todayInTimezone } from './time.js';
 import { WorkContextBar } from './work/WorkContextBar.js';
+import { pinnedEvidenceIds } from './work/evidence.js';
+import { JiraDialog, jiraDayState, type DayDelivery, type JiraDayState } from './day/JiraDialog.js';
+import { MonthReportDialog } from './reports/MonthReportDialog.js';
+import { NeedsBox } from './day/NeedsBox.js';
+import { acceptNeed, hasSuggestion } from './day/needs.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCALE_KEY = 'daydiff.locale';
@@ -32,7 +38,8 @@ const SIDEBAR_QUERY = '(min-width: 1024px)';
 
 const FALLBACK_SETTINGS: GlobalSettings = {
   schemaVersion: '1.0.0', locale: 'en', theme: 'dark', timezone: null,
-  retention: { cutoff: null }, providerDefaults: {}, clientDefaults: {}, updatedAt: '',
+  retention: { cutoff: null }, providerDefaults: {}, clientDefaults: {},
+  preferences: { usualDayMinutes: 480, financeEnabled: false, shortcutsEnabled: true, suggestionsEnabled: false, timesheetName: '', timesheetEmail: '', aiAgent: '' }, updatedAt: '',
 };
 
 function resolvedTheme(theme: ThemePreference): 'dark' | 'light' {
@@ -103,6 +110,11 @@ function AppWorkspace() {
   const [today, setToday] = useState<string | null>(null);
   const [daysView, setDaysViewState] = useState<DaysView>(storedDaysView);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [openActivityId, setOpenActivityId] = useState<string | null>(null);
+  const [nudge, setNudge] = useState(0);
+  const [jiraOpen, setJiraOpen] = useState(false);
+  const [reportMonth, setReportMonth] = useState<string | null>(null);
+  const [jiraState, setJiraState] = useState<JiraDayState>('none');
   const wide = useMediaQuery(WIDE_QUERY);
   const sidebarFits = useMediaQuery(SIDEBAR_QUERY);
   const [outputOpen, setOutputOpen] = useState(() => { try { return window.matchMedia(WIDE_QUERY).matches; } catch { return false; } });
@@ -292,9 +304,9 @@ function AppWorkspace() {
     finally { setBusy(false); }
   };
 
-  const toggleThread = (evidenceId: string, checked: boolean): void => {
+  const setEvidence = (evidenceIds: string[], checked: boolean): void => {
     const next = new Set(selectedIds);
-    if (checked) next.add(evidenceId); else next.delete(evidenceId);
+    for (const id of evidenceIds) { if (checked) next.add(id); else next.delete(id); }
     void applySelection([...next], selectedParts);
   };
 
@@ -345,6 +357,35 @@ function AppWorkspace() {
       refreshDay(state.profile.id, date);
     }
   };
+
+  // New sessions keep arriving while the app is open: pick them up on start, on focus and every few minutes.
+  const reloadCurrentRef = useRef(reloadCurrent);
+  reloadCurrentRef.current = reloadCurrent;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEffect(() => {
+    if (!profileId) return undefined;
+    let running = false;
+    let last = 0;
+    const refresh = async (): Promise<void> => {
+      if (running || Date.now() - last < 60_000) return;
+      running = true;
+      last = Date.now();
+      try {
+        const result = await api<{ imported: number }>('/api/sources/refresh', { method: 'POST', body: { profileId } });
+        if (result.imported > 0) {
+          void loadDays(profileId);
+          if (!busyRef.current) await reloadCurrentRef.current();
+        }
+      } catch { /* a failing source is shown in Settings */ }
+      finally { running = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 5 * 60_000);
+    const onFocus = (): void => { void refresh(); };
+    window.addEventListener('focus', onFocus);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus); };
+  }, [profileId, loadDays]);
 
   const changeTimezone = async (nextTimezone: string): Promise<void> => {
     if (!state) return;
@@ -404,16 +445,112 @@ function AppWorkspace() {
     finally { setBusy(false); }
   };
 
-  const finalize = async (): Promise<void> => {
+  const openNeeds = state?.needs ?? [];
+
+  /** Confirms proposed times and marks the day reviewed. Jira approval stays a separate step. */
+  const confirmDay = async (): Promise<void> => {
+    if (!state) return;
+    if (openNeeds.length > 0) {
+      setNudge((value) => value + 1);
+      setToast(t('day.needsFirst'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await api<{ confirmedEntries: number }>('/api/day/confirm', { method: 'POST', body: { profileId: state.profile.id, selectionId: state.selection.id } });
+      setToast(result.confirmedEntries > 0 ? t('day.confirmedTimesToast', { count: result.confirmedEntries }) : t('day.confirmedToast'));
+      await reloadCurrent();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('day.confirmError')); }
+    finally { setBusy(false); }
+  };
+
+  const reopenDay = async (): Promise<void> => {
     if (!state) return;
     setBusy(true);
     try {
-      await api('/api/finalize', { method: 'POST', body: { profileId: state.profile.id, selectionId: state.selection.id } });
-      setToast(t('output.finalizedToast'));
-      await reloadCurrent();
-    } catch (caught) { setError(caught instanceof Error ? caught.message : t('output.finalizeError')); }
+      await api('/api/day/reopen', { method: 'POST', body: { profileId: state.profile.id, date } });
+      setToast(t('day.reopenedToast'));
+      refreshDay(state.profile.id, date);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('day.confirmError')); }
     finally { setBusy(false); }
   };
+
+  const dismissNeed = async (need: NeedItem): Promise<void> => {
+    if (!state) return;
+    try {
+      await api('/api/needs/dismiss', { method: 'POST', body: { profileId: state.profile.id, needId: need.id } });
+      await reloadCurrent();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t('activity.actionFailed'));
+      throw caught;
+    }
+  };
+
+  const acceptOne = async (need: NeedItem, value?: { seconds?: number; issue?: string }): Promise<void> => {
+    if (!state) return;
+    try {
+      const extra = await acceptNeed(state, need, value);
+      await reloadCurrent(extra);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t('activity.actionFailed'));
+      throw caught;
+    }
+  };
+
+  const acceptAll = async (): Promise<void> => {
+    if (!state) return;
+    const accepted = openNeeds.filter(hasSuggestion);
+    setBusy(true);
+    try {
+      const extra: string[] = [];
+      for (const need of accepted) extra.push(...await acceptNeed(state, need));
+      await reloadCurrent(extra);
+      setToast(accepted.length === 1 ? t('needs.acceptedOne') : t('needs.accepted', { count: accepted.length }));
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('activity.actionFailed')); }
+    finally { setBusy(false); }
+  };
+
+  // AI suggestions: which agent they go to. Checked without health-checking MCP servers.
+  const [aiAgent, setAiAgent] = useState<{ id: string; label: string } | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  useEffect(() => {
+    if (!settings.preferences.suggestionsEnabled || !hasToken()) { setAiAgent(null); return undefined; }
+    let cancelled = false;
+    void api<{ agent: string | null; agents: Array<{ id: string; label: string }> }>('/api/ai/status')
+      .then((result) => { if (!cancelled) setAiAgent(result.agents.find((agent) => agent.id === result.agent) ?? null); })
+      .catch(() => { if (!cancelled) setAiAgent(null); });
+    return () => { cancelled = true; };
+  }, [settings.preferences.suggestionsEnabled, settings.preferences.aiAgent]);
+
+  const suggestWithAi = async (): Promise<void> => {
+    if (!state || !aiAgent) return;
+    setAiBusy(true);
+    try {
+      const result = await api<{ suggested: number; skipped: number }>('/api/ai/suggest', { method: 'POST', body: { profileId: state.profile.id, selectionId: state.selection.id } });
+      await reloadCurrent();
+      const done = result.suggested === 0 ? t('needs.ai.nothing', { agent: aiAgent.label })
+        : result.suggested === 1 ? t('needs.ai.doneOne', { agent: aiAgent.label }) : t('needs.ai.done', { count: result.suggested, agent: aiAgent.label });
+      setToast(result.skipped > 0 ? `${done}. ${t('needs.ai.skipped', { count: result.skipped })}` : done);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t('needs.ai.error'));
+    } finally { setAiBusy(false); }
+  };
+
+  // The header's Jira button reflects what already exists for the day, without creating drafts.
+  useEffect(() => {
+    if (!state) return;
+    let cancelled = false;
+    void api<{ deliveries: DayDelivery[] }>(`/api/jira/deliveries?profileId=${encodeURIComponent(state.profile.id)}`)
+      .then((result) => {
+        if (cancelled) return;
+        const day = result.deliveries.filter((delivery) => delivery.workDate === date).map((delivery) => ({ ...delivery, issues: [] }));
+        setJiraState(jiraDayState(day));
+      })
+      .catch(() => { if (!cancelled) setJiraState('none'); });
+    return () => { cancelled = true; };
+  }, [state?.profile.id, date, jiraOpen]);
+
+  useEffect(() => { setOpenActivityId(null); }, [date, state?.profile.id]);
 
   const showSidebar = (): void => {
     if (sidebarFits) setSidebarHidden(false);
@@ -429,6 +566,7 @@ function AppWorkspace() {
   const shortcutsRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   shortcutsRef.current = (event: KeyboardEvent): void => {
     const mod = event.metaKey || event.ctrlKey;
+    if (mod && !settings.preferences.shortcutsEnabled) return;
     if (mod && !event.altKey && !event.shiftKey && event.key === ',') {
       event.preventDefault();
       if (page === 'settings') closeSettings(); else openSettings();
@@ -511,8 +649,6 @@ function AppWorkspace() {
   }
 
   const resolved = resolvedTheme(theme);
-  const unreadable = state.sources.filter((source) => Boolean(source.lastError)).length;
-  const sourceStatus = { ready: state.sources.filter((source) => source.enabled !== false && !source.lastError).length, total: state.sources.length, unreadable };
   const reviewed = days.get(date)?.reviewed ?? false;
   const compact = !sidebarFits;
   const sidebarVisible = sidebarFits && !sidebarHidden;
@@ -526,7 +662,7 @@ function AppWorkspace() {
   );
 
   const toastNode = toast && (
-    <div className="toast fixed bottom-5 left-1/2 z-[500] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover px-3 py-2 font-medium text-foreground shadow-pop" role="status" aria-live="polite">
+    <div key={toast} className="toast animate-rise fixed bottom-5 left-1/2 z-[500] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover px-3 py-2 font-medium text-foreground shadow-pop" role="status" aria-live="polite">
       <Check className="size-3.5 text-brand" />
       {toast}
     </div>
@@ -560,15 +696,28 @@ function AppWorkspace() {
     );
   }
 
+  const quickAdd = async (entry: QuickAdd): Promise<void> => {
+    if (!state) return;
+    try {
+      const created = await api<Activity>('/api/activity', {
+        method: 'POST', body: { profileId: state.profile.id, title: entry.title, issue: entry.issue, workDate: date, confirmedSeconds: entry.seconds },
+      });
+      await reloadCurrent(created.evidence.map((evidence) => evidence.id));
+      setToast(t('palette.quickAdded', { title: entry.title, duration: formatCompactDuration(entry.seconds) }));
+    } catch (caught) { setError(caught instanceof Error ? caught.message : t('activity.actionFailed')); }
+  };
+
   const paletteActions: PaletteAction[] = [
     { id: 'today', label: t('palette.goToday'), icon: <CalendarDays className="size-3.5" />, run: () => { void changeDate(currentToday); } },
     { id: 'previous', label: t('top.previousDay'), icon: <ChevronLeft className="size-3.5" />, run: () => { void changeDate(addCalendarDays(date, -1)); } },
     { id: 'next', label: t('top.nextDay'), icon: <ChevronRight className="size-3.5" />, run: () => { void changeDate(addCalendarDays(date, 1)); } },
-    { id: 'finalize', label: t('day.finalize'), icon: <Check className="size-3.5" />, run: () => { void finalize(); } },
+    { id: 'confirm', label: t('day.confirm'), icon: <Check className="size-3.5" />, run: () => { void confirmDay(); } },
+    { id: 'jira', label: t('jira.log'), icon: <Send className="size-3.5" />, run: () => setJiraOpen(true) },
+    { id: 'month-report', label: t('month.open'), icon: <FileText className="size-3.5" />, run: () => setReportMonth(date.slice(0, 7)) },
     { id: 'output', label: outputOpen ? t('output.hidePanel') : t('output.showPanel'), icon: <PanelRight className="size-3.5" />, hint: '', run: () => setOutputOpen((value) => !value) },
-    { id: 'sidebar', label: sidebarVisible || drawerOpen ? t('days.hideSidebar') : t('days.showSidebar'), icon: <PanelLeft className="size-3.5" />, hint: '⌘\\', run: toggleSidebar },
+    { id: 'sidebar', label: sidebarVisible || drawerOpen ? t('days.hideSidebar') : t('days.showSidebar'), icon: <PanelLeft className="size-3.5" />, hint: settings.preferences.shortcutsEnabled ? '⌘\\' : '', run: toggleSidebar },
     { id: 'theme', label: t('nav.switchTheme', { mode: t(resolved === 'dark' ? 'nav.lightMode' : 'nav.darkMode') }), icon: <Moon className="size-3.5" />, run: () => changeTheme(resolved === 'dark' ? 'light' : 'dark') },
-    { id: 'settings', label: t('nav.settings'), icon: <Settings className="size-3.5" />, hint: '⌘,', run: () => openSettings() },
+    { id: 'settings', label: t('nav.settings'), icon: <Settings className="size-3.5" />, hint: settings.preferences.shortcutsEnabled ? '⌘,' : '', run: () => openSettings() },
   ];
 
   const sidebarProps = {
@@ -577,9 +726,11 @@ function AppWorkspace() {
     days, today: currentToday, selectedDate: date,
     onSelectDate: (next: string) => { void changeDate(next); },
     view: daysView, onViewChange: setDaysView, onMonthView: loadMonth,
-    timezone: state.profile.timezone, sourceStatus,
+    onMonthReport: (month: string) => { setDrawerOpen(false); setReportMonth(month); },
+    timezone: state.profile.timezone, usualDaySeconds: settings.preferences.usualDayMinutes * 60,
     onOpenSettings: (trigger?: HTMLElement | null) => openSettings(undefined, trigger),
     onOpenPalette: () => { setDrawerOpen(false); setPaletteOpen(true); },
+    shortcuts: settings.preferences.shortcutsEnabled,
   };
 
   return (
@@ -599,13 +750,17 @@ function AppWorkspace() {
           timezone={state.profile.timezone}
           busy={busy}
           reviewed={reviewed}
+          needsCount={openNeeds.length}
+          jiraState={jiraState}
           theme={resolved}
           outputOpen={outputOpen}
           sidebarHidden={!sidebarVisible}
           compact={compact}
           onChangeDate={(next) => { void changeDate(next); }}
           onUndo={() => { void undo(); }}
-          onFinalize={() => { void finalize(); }}
+          onConfirm={() => { void confirmDay(); }}
+          onReopen={() => { void reopenDay(); }}
+          onLogToJira={() => setJiraOpen(true)}
           onToggleTheme={() => changeTheme(resolved === 'dark' ? 'light' : 'dark')}
           onToggleOutput={() => setOutputOpen((value) => !value)}
           onShowSidebar={showSidebar}
@@ -621,9 +776,27 @@ function AppWorkspace() {
               evidenceActivities={evidenceActivities}
               filters={<WorkContextBar state={state} busy={busy} onFilterChange={changeWorkFilter} onChanged={reloadWork} onError={setError} onToast={setToast} />}
             />
-            <ThreadPanel state={state} selectedIds={selectedIds} selectedParts={selectedParts} pinnedIds={pinnedIds} busy={busy}
-              onToggle={toggleThread} onTogglePart={togglePart} onDelete={(id) => { void deleteEvidence(id); }} />
-            <ActivityPanel state={state} selectedIds={selectedIds} date={date} busy={busy} colors={colors}
+            <NeedsBox
+              key={`${state.profile.id}:${date}`}
+              state={state}
+              needs={openNeeds}
+              busy={busy}
+              nudge={nudge}
+              confirmed={reviewed}
+              onAccept={acceptOne}
+              onAcceptAll={acceptAll}
+              onDismiss={dismissNeed}
+              aiAgent={aiAgent?.label ?? null}
+              aiBusy={aiBusy}
+              onSuggest={suggestWithAi}
+              onShowActivity={(id) => {
+                setOpenActivityId(id);
+                window.requestAnimationFrame(() => document.querySelector(`[data-activity-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+              }}
+            />
+            <ActivityPanel state={state} selectedIds={selectedIds} selectedParts={selectedParts} pinnedIds={pinnedIds} date={date} busy={busy} colors={colors}
+              openId={openActivityId} onOpenIdChange={setOpenActivityId}
+              onSetEvidence={setEvidence} onTogglePart={togglePart} onDeleteEvidence={(id) => { void deleteEvidence(id); }}
               onChanged={reloadCurrent} onError={setError} onToast={setToast} />
           </div>
         </main>
@@ -638,6 +811,7 @@ function AppWorkspace() {
           locale={locale}
           selectionId={state.selection.id}
           busy={busy}
+          financeEnabled={settings.preferences.financeEnabled}
           className="h-full"
           onClose={wide ? undefined : () => setOutputOpen(false)}
           onChanged={reloadCurrent}
@@ -646,12 +820,35 @@ function AppWorkspace() {
         />
       </div>
 
+      <JiraDialog
+        open={jiraOpen}
+        onOpenChange={setJiraOpen}
+        profileId={state.profile.id}
+        selectionId={state.selection.id}
+        timezone={state.profile.timezone}
+        locale={locale}
+        withoutIssue={state.activities.filter((activity) => state.includedActivityIds.includes(activity.id) && !activity.issue).length}
+        onChanged={(deliveries) => { setJiraState(jiraDayState(deliveries)); refreshDay(state.profile.id, date); }}
+        onError={setError}
+        onToast={setToast}
+        aiAgent={aiAgent?.label ?? null}
+      />
+      <MonthReportDialog
+        open={reportMonth !== null}
+        onOpenChange={(open) => { if (!open) setReportMonth(null); }}
+        profileId={state.profile.id}
+        month={reportMonth ?? date.slice(0, 7)}
+        onError={setError}
+        onToast={setToast}
+      />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         actions={paletteActions}
         days={dayList}
         onSelectDate={(next) => { void changeDate(next); }}
+        date={date}
+        onQuickAdd={(entry) => { void quickAdd(entry); }}
       />
       {toastNode}
     </div>

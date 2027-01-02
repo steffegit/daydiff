@@ -14,7 +14,7 @@ interface Props extends Omit<SettingsSectionProps, 'onClose' | 'onNavigateSectio
 /** Settings replace the whole window, like a preferences pane: section list on the left, one section at a time. */
 export function SettingsPage({ initialSection, onClose, ...context }: Props) {
   const { t } = useI18n();
-  const sections = getSettingsSections();
+  const sections = getSettingsSections().filter((item) => item.requires !== 'finance' || context.settings.preferences.financeEnabled);
   const [section, setSection] = useState(initialSection ?? sections[0]?.id ?? 'general');
   const navRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);

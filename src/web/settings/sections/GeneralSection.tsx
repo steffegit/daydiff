@@ -1,16 +1,42 @@
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { ProfileKind, ThemePreference } from '../../../contracts.js';
+import type { AppPreferences, ProfileKind, ThemePreference } from '../../../contracts.js';
+import { Input } from '../../components/ui/input.js';
 import { LanguageSelect } from '../../components/ui/language-select.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select.js';
+import { Switch } from '../../components/ui/switch.js';
+import { formatCompactDuration } from '../../time.js';
 import { cn } from '../../components/ui/utils.js';
 import { useI18n } from '../../i18n.js';
 import { SectionHeader, SettingsGroup, SettingsRow, SubHeading } from '../SectionHeader.js';
+import { AiGroup } from './AiGroup.js';
+import { RulesGroup } from './RulesGroup.js';
 import { timezoneOptions } from '../settingsLogic.js';
 import type { SettingsSectionProps } from '../types.js';
 
+const USUAL_DAY_MINUTES = [360, 420, 450, 480, 510, 540, 600];
+
+/** A text preference that saves when the field loses focus or Enter is pressed. */
+function PreferenceInput({ id, label, value, type = 'text', placeholder, onSave }: {
+  id: string; label: string; value: string; type?: string; placeholder?: string; onSave: (value: string) => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState(value);
+  const save = (): void => {
+    if (draft.trim() === value) return;
+    void onSave(draft).then((saved) => { if (!saved) setDraft(value); });
+  };
+  return (
+    <Input
+      id={id} type={type} aria-label={label} placeholder={placeholder} className="w-[240px]" value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={save}
+      onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); save(); } }}
+    />
+  );
+}
+
 export function GeneralSection({
-  state, profiles, profileId, onProfileChange, setLocale, theme, setTheme, onTimezoneChange, onError,
+  state, profiles, profileId, onProfileChange, setLocale, theme, setTheme, onTimezoneChange, onError, settings, updateSettings,
 }: SettingsSectionProps) {
   const { t } = useI18n();
   const [timezoneBusy, setTimezoneBusy] = useState(false);
@@ -27,6 +53,11 @@ export function GeneralSection({
     } finally {
       setTimezoneBusy(false);
     }
+  };
+
+  const savePreference = async (patch: Partial<AppPreferences>): Promise<boolean> => {
+    try { await updateSettings({ preferences: patch }); return true; }
+    catch (error) { onError(error instanceof Error ? error.message : t('settings.saveError')); return false; }
   };
 
   return (
@@ -71,6 +102,48 @@ export function GeneralSection({
                 {zones.map((zone) => <SelectItem key={zone} value={zone}>{zone}</SelectItem>)}
               </SelectContent>
             </Select>
+          </SettingsRow>
+        </SettingsGroup>
+      </section>
+
+      <section>
+        <SubHeading hint={t('settings.day.hint')}>{t('settings.day.title')}</SubHeading>
+        <SettingsGroup>
+          <SettingsRow title={t('settings.day.usual')} hint={t('settings.day.usualHint')} htmlFor="settings-usual-day">
+            <Select value={String(settings.preferences.usualDayMinutes)} onValueChange={(value) => { void savePreference({ usualDayMinutes: Number(value) }); }}>
+              <SelectTrigger id="settings-usual-day" aria-label={t('settings.day.usual')} className="w-[120px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {USUAL_DAY_MINUTES.map((minutes) => <SelectItem key={minutes} value={String(minutes)}>{formatCompactDuration(minutes * 60)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </SettingsRow>
+          <SettingsRow title={t('settings.day.finance')} hint={t('settings.day.financeHint')} htmlFor="settings-finance">
+            <Switch id="settings-finance" checked={settings.preferences.financeEnabled} onCheckedChange={(value) => { void savePreference({ financeEnabled: value }); }} />
+          </SettingsRow>
+          <SettingsRow title={t('settings.day.shortcuts')} hint={t('settings.day.shortcutsHint')} htmlFor="settings-shortcuts">
+            <Switch id="settings-shortcuts" checked={settings.preferences.shortcutsEnabled} onCheckedChange={(value) => { void savePreference({ shortcutsEnabled: value }); }} />
+          </SettingsRow>
+        </SettingsGroup>
+      </section>
+
+      <AiGroup preferences={settings.preferences} savePreference={savePreference} />
+
+      <RulesGroup profileId={profileId} onError={onError} />
+
+      <section>
+        <SubHeading hint={t('settings.trackers.hint')}>{t('settings.trackers.title')}</SubHeading>
+        <SettingsGroup>
+          <SettingsRow title={t('settings.trackers.name')} hint={t('settings.trackers.nameHint')} htmlFor="settings-timesheet-name">
+            <PreferenceInput
+              id="settings-timesheet-name" label={t('settings.trackers.name')} value={settings.preferences.timesheetName}
+              onSave={(value) => savePreference({ timesheetName: value })}
+            />
+          </SettingsRow>
+          <SettingsRow title={t('settings.trackers.email')} hint={t('settings.trackers.emailHint')} htmlFor="settings-timesheet-email">
+            <PreferenceInput
+              id="settings-timesheet-email" type="email" label={t('settings.trackers.email')} value={settings.preferences.timesheetEmail}
+              placeholder="you@company.com" onSave={(value) => savePreference({ timesheetEmail: value })}
+            />
           </SettingsRow>
         </SettingsGroup>
       </section>

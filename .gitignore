@@ -12,3 +12,4 @@ packaging/flatpak/app/
 packaging/flatpak/build/
 packaging/flatpak/repo/
 .flatpak-builder/
+build/native/

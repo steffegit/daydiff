@@ -28,7 +28,7 @@ interface Props {
   returnFocusTo?: HTMLElement | null;
 }
 
-const AGENT_PROVIDER_IDS: ProviderIconKey[] = ['claude-code', 'codex', 'opencode', 'github-copilot', 'pi'];
+const AGENT_PROVIDER_IDS: ProviderIconKey[] = ['claude-code', 'codex', 'opencode', 'github-copilot', 'pi', 'cursor', 'gemini-cli', 'aider', 'zed'];
 
 function providerIconForSource(sourceType: string | undefined): ProviderIconKey | null {
   if (!sourceType) return null;

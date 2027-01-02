@@ -88,8 +88,9 @@ Commands:
         --lang en|ro [--format markdown|json|csv] [--no-diacritics] [--json] [--out FILE]
   worklog --profile ID --selection ID [--draft] [--json] [--lang en|ro]
                                             Create local Jira worklog drafts; no network request is made
-  export --profile ID --selection ID --format allocation-csv|allocation-json|allocation-md
-         [--excel] [--json] [--out FILE]   Export allocation review; CSV header is documented in README
+  export --profile ID --selection ID --format allocation-csv|allocation-json|allocation-md|
+         worklog-csv|worklog-json|timesheet-csv|harvest-csv|toggl-csv|clockify-csv
+         [--excel] [--json] [--out FILE]   Export a file; tracker files use the name and email from Settings
   finalize --profile ID --selection ID      Explicitly advance the daily checkpoint
   add --profile ID --title TEXT [--minutes N --date YYYY-MM-DD --project P --issue K --status S]
   undo --profile ID                         Undo the latest activity or time edit
@@ -126,7 +127,7 @@ Jira worklogs (Daydiff never contacts Jira; your agent posts approved worklogs w
                                             Record that a worklog now exists in Jira
   jira discard --profile ID --id ID         Discard a draft or approved worklog
 
-Source types: text, activity-csv, calendar-csv, claude-code, codex, git, issue-catalog, policy
+Source types: text, activity-csv, calendar-csv, calendar-ics, claude-code, codex, git, issue-catalog, policy
 Default database: ~/.daydiff/daydiff.sqlite (one per computer, owner-only; used by CLI, desktop and MCP).
 Explicit overrides: --db PATH or DAYDIFF_DB. The demo stays isolated at .daydiff/demo.sqlite.
 If ~/.daydiff/daydiff.sqlite does not exist yet and .daydiff/daydiff.sqlite exists in the current
@@ -259,7 +260,7 @@ function formatFrom(parsed: Parsed, fallback: OutputFormat): OutputFormat {
   const format = flag(parsed, 'format');
   if (!format) return fallback;
   const normalized = format === 'md' ? 'markdown' : format;
-  if (!['markdown', 'json', 'csv'].includes(normalized)) throw new CliError('E_USAGE', `Unsupported format: ${format}`);
+  if (!['markdown', 'json', 'csv', 'harvest', 'toggl', 'clockify'].includes(normalized)) throw new CliError('E_USAGE', `Unsupported format: ${format}`);
   return normalized as OutputFormat;
 }
 
@@ -478,6 +479,10 @@ async function run(argv: string[]): Promise<void> {
         'allocation-md': { audience: 'allocation', format: 'markdown' },
         'worklog-csv': { audience: 'worklog', format: 'csv' },
         'worklog-json': { audience: 'worklog', format: 'json' },
+        'timesheet-csv': { audience: 'timesheet', format: 'csv' },
+        'harvest-csv': { audience: 'timesheet', format: 'harvest' },
+        'toggl-csv': { audience: 'timesheet', format: 'toggl' },
+        'clockify-csv': { audience: 'timesheet', format: 'clockify' },
       };
       const selected = mapping[formatName];
       if (!selected) throw new CliError('E_USAGE', `Unsupported export format: ${formatName}`);

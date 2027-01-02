@@ -1,3 +1,5 @@
+import { WorkRules } from '../app/rules.js';
+import { AGENT_TASK_MARKER } from '../integrations/agent-runner.js';
 import type { Activity, ActivityStatus, ImportResult, Profile, SourceType } from '../contracts.js';
 import { getAdapter } from '../sources/registry.js';
 import { canonicalAuthorizedPath } from '../sources/security.js';
@@ -92,10 +94,13 @@ export function importSource(
   let imported = 0;
   let duplicates = 0;
   try {
-    const read = adapter.readSince(canonical, { timezone: profile.timezone, cursor: source.importCursor });
+    const read = adapter.readSince(canonical, { timezone: profile.timezone, cursor: source.importCursor, selfEmail: repo.getGlobalSettings().preferences.timesheetEmail || null });
     const warnings = [...read.coverage.warnings];
+    const rules = new WorkRules(repo);
     repo.db.transaction(() => {
       for (const record of read.records) {
+        // Jobs Daydiff itself gave to an agent are not the person's work.
+        if (record.parts?.find((part) => part.actor === 'human')?.text.startsWith(AGENT_TASK_MARKER)) continue;
         const timestamp = new Date(record.timestamp).toISOString();
         const endTimestamp = record.endTimestamp ? new Date(record.endTimestamp).toISOString() : null;
         const nativeId = record.nativeId || digest(`${record.timestamp}\u001f${record.title}\u001f${record.excerpt}`);
@@ -120,11 +125,17 @@ export function importSource(
           addProposedTime(repo, profile, refreshed, record);
           repo.audit(profile.id, 'activity', refreshed.id, 'evidence', null, evidence.id, candidate.reason, refreshed.revision);
         } else {
-          const client = record.client ? repo.ensureClientByName(profile.id, record.client) : null;
-          const project = record.project ? repo.ensureProjectByName(profile.id, record.project, client?.id ?? null) : null;
+          let client = record.client ? repo.ensureClientByName(profile.id, record.client) : null;
+          let project = record.project ? repo.ensureProjectByName(profile.id, record.project, client?.id ?? null) : null;
+          // A rule the person accepted places work from a known folder.
+          if (!project && !client) {
+            const ruled = rules.projectFor(profile.id, type, record.locator, record.title);
+            project = ruled ? repo.listProjects(profile.id).find((item) => item.id === ruled) ?? null : null;
+            client = project?.clientId ? repo.listClients(profile.id).find((item) => item.id === project!.clientId) ?? null : null;
+          }
           const activity = repo.createActivity({
-            profileId: profile.id, title: record.title, status: inferStatus(record), project: record.project ?? null,
-            client: record.client ?? null, clientId: client?.id ?? null, projectId: project?.id ?? null,
+            profileId: profile.id, title: record.title, status: inferStatus(record), project: project?.name ?? record.project ?? null,
+            client: client?.name ?? record.client ?? null, clientId: client?.id ?? null, projectId: project?.id ?? null,
             issue: record.issue ?? null,
             confidenceReason: excluded
               ? 'Excluded by profile exclusion rule or hidden source'
@@ -170,7 +181,7 @@ export function resolveEvidenceFromSource(repo: Repository, profile: Profile, ev
   const adapter = getAdapter(source.type);
   try {
     const canonical = canonicalAuthorizedPath(profile, source.locator, true);
-    const original = adapter.resolveEvidence(canonical, evidence.nativeId, { timezone: profile.timezone });
+    const original = adapter.resolveEvidence(canonical, evidence.nativeId, { timezone: profile.timezone, selfEmail: repo.getGlobalSettings().preferences.timesheetEmail || null });
     return original
       ? { evidenceId, excerpt: original.excerpt, locator: original.locator, nativeId: original.nativeId }
       : { evidenceId, excerpt: evidence.excerpt, locator: evidence.locator, nativeId: evidence.nativeId };

@@ -70,6 +70,11 @@ describe('cross-platform packaging configuration', () => {
     expect(png.readUInt32BE(20)).toBe(512);
     const buildPng = readFileSync(resolve(root, 'build/icon.png'));
     expect(buildPng.readUInt32BE(16)).toBe(1024);
+    expect(readFileSync(resolve(root, 'build/icon-mac.png')).readUInt32BE(16)).toBe(1024);
+    const composer = JSON.parse(read('build/Daydiff.icon/icon.json')) as { groups: Array<{ layers: Array<{ 'image-name': string; glass: boolean }> }> };
+    const layers = composer.groups.flatMap((group) => group.layers);
+    expect(layers.map((layer) => layer['image-name']).sort()).toEqual(['Rays.svg', 'Sun.svg', 'Timeline.svg']);
+    expect(layers.every((layer) => layer.glass && existsSync(resolve(root, 'build/Daydiff.icon/Assets', layer['image-name'])))).toBe(true);
   });
 
   it('documents and scripts portable BSD install flow and restores host ABI after Electron packaging', () => {

@@ -68,29 +68,30 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(page.locator('.date-caption')).toContainText('Europe/Bucharest');
   await expect(page.locator('.day-total')).toHaveText('2h 45m');
   await expect(page.locator('.day-total')).toHaveAttribute('aria-label', '2 h 45 min confirmed');
-  await expect(page.locator('.threads-panel .count-chip')).toHaveText('4 of 5 included');
+  await expect(page.locator('.activities-panel .count-chip')).toHaveText('3');
   await expect(page.locator('.activities-panel')).toContainText('1 without an issue');
 
-  // Pinned personal evidence stays outside select-all and shows as excluded, never in activity totals.
-  const pinned = page.locator('.thread-card.is-pinned');
-  await expect(pinned).toHaveCount(1);
-  await expect(pinned.getByRole('checkbox').first()).toBeDisabled();
-  await expect(pinned.getByRole('checkbox').first()).not.toBeChecked();
-  await page.locator('.threads-panel').getByRole('button', { name: 'Selection' }).click();
-  await page.getByRole('menuitem', { name: /Select all in filter/ }).click();
-  await expect(page.locator('.threads-panel .count-chip')).toHaveText('4 of 5 included');
-  await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
-  await expect(page.locator('.excluded-block')).toContainText('Hidden personal');
+  // The one open question for the day: a task with time but no issue key.
+  const needs = page.locator('.needs-box');
+  await expect(needs.locator('.need-row')).toHaveCount(1);
+  await expect(needs).toContainText('has no issue key');
+  await expect(page.locator('.day-state')).toHaveText('1 needs you');
 
-  // Portal activity cites both local agent threads.
+  // Pinned personal evidence is left out of the day and listed only behind "Show".
+  await expect(page.locator('.hidden-work')).toContainText('1 private or excluded item left out.');
+  await page.locator('.hidden-work').getByRole('button', { name: 'Show' }).click();
+  await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
+  await expect(page.locator('.excluded-block')).toContainText('hidden personal');
+
+  // Portal activity cites both local agent threads, listed inside the task.
   const portal = page.locator('.activity-card').filter({ hasText: 'Drafted the customer portal validation rules' });
   await portal.locator('.activity-row').click();
-  await expect(portal.locator('.evidence-chip')).toHaveCount(2);
-  await expect(portal.locator('.evidence-chip').first().locator('summary')).toContainText('APP-42');
+  await expect(portal.locator('.source-row')).toHaveCount(2);
+  await expect(portal.locator('.source-row').first()).toContainText('APP-42');
+  await expect(portal.locator('.source-row').first().getByRole('checkbox')).toBeChecked();
 
   // Partial selection of a thread's snippets is available in the conversation popup.
-  const firstThread = page.locator('.thread-card').first();
-  await firstThread.locator('h3').click();
+  await portal.locator('.source-row').first().locator('.source-title').click();
   const snippetDialog = page.getByRole('dialog');
   await expect(snippetDialog).toBeVisible();
   await expect(snippetDialog.getByRole('log', { name: 'Conversation snippets' })).toBeVisible();
@@ -116,8 +117,9 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(page.locator('.activity-card').filter({ hasText: 'Drafted customer portal validation rules and field checks' })).toHaveCount(1);
 
   // Daily preview in English, in the output panel beside the day.
+  // The output follows the review without a Generate step.
   const output = await openOutput(page);
-  await output.getByRole('button', { name: 'Generate Daily update' }).click();
+  await expect(output.locator('.output-live')).toContainText('Updates as you review');
   const preview = page.locator('.report-preview');
   await expect(preview).toContainText('Drafted customer portal validation rules and field checks');
   await expect(preview).not.toContainText('330');
@@ -214,8 +216,9 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   await expect(edited).toHaveCount(1);
   await expect(page.locator('.activity-card').filter({ hasText: 'Waiting for sample data.' })).toHaveCount(1);
   await edited.locator('.activity-row').click();
-  await expect(edited.locator('.evidence-chip')).toHaveCount(2);
+  await expect(edited.locator('.source-row')).toHaveCount(2);
   await edited.getByRole('button', { name: 'Close editor' }).click();
+  await page.locator('.hidden-work').getByRole('button', { name: 'Show' }).click();
   await expect(page.locator('.excluded-block')).toContainText('Personal planning note');
   await page.waitForTimeout(700);
   await page.screenshot({ path: 'docs/screenshots/review-desktop.png' });
@@ -250,11 +253,28 @@ test('sidebar lists days by week, switches to a month calendar and marks a day r
   await expect(page.getByTestId('sidebar-calendar')).toBeVisible();
   await page.locator('.app-sidebar').getByRole('radio', { name: 'List' }).click();
 
-  // Marking the day reviewed updates the header and the day list.
+  // Confirming waits for what needs you, then updates the header and the day list.
   await page.locator('.finalize-button').click();
-  await expect(page.locator('.toast')).toBeVisible();
-  await expect(page.locator('.finalize-button')).toContainText('Reviewed');
+  await expect(page.locator('.toast')).toContainText('Answer or skip what needs you first.');
+  await page.locator('.needs-box').getByRole('button', { name: 'No issue' }).click();
+  await expect(page.locator('.needs-box')).toBeHidden();
+  await expect(page.locator('.needs-clear')).toContainText('Nothing needs you');
+  await page.locator('.finalize-button').click();
+  await expect(page.locator('.toast')).toContainText('Day confirmed');
+  await expect(page.locator('.day-state')).toHaveText('Confirmed');
+  await expect(page.locator('.finalize-button')).toBeHidden();
   await expect(page.locator('.day-row[data-date="2027-01-08"] svg').first()).toBeVisible();
+  // Confirming never approves Jira: the worklogs wait in the Log to Jira dialog.
+  await expect(page.locator('.jira-button')).toBeEnabled();
+  await page.locator('.jira-button').click();
+  const jira = page.getByRole('dialog', { name: 'Log 2 worklogs to Jira' });
+  await expect(jira.locator('.jira-day-row')).toHaveCount(2);
+  await expect(jira).toContainText('Not listed: 1 task without an issue key.');
+  await expect(jira.getByRole('button', { name: 'Approve 2 worklogs' })).toBeEnabled();
+  await jira.getByRole('button', { name: 'Cancel' }).click();
+  await expect(jira).toBeHidden();
+  await page.locator('.reopen-button').click();
+  await expect(page.locator('.finalize-button')).toBeVisible();
 });
 
 test('command palette jumps to days and runs actions', async ({ page }) => {
@@ -304,10 +324,42 @@ test('Jira worklogs are approved in the app and handed to the agent, never sent 
     return response.json() as Promise<{ ready: Array<{ deliveryId: string; worklog: { issueKey: string; timeSpent: string } }> }>;
   });
   expect(ready.ready.map((item) => item.worklog)).toEqual([expect.objectContaining({ issueKey: 'APP-42', timeSpent: '1h 30m' })]);
-  expect(requests).toEqual([]);
   await page.waitForTimeout(300);
   await page.screenshot({ path: 'docs/screenshots/jira-delivery.png' });
   await closeSettings(page);
+
+  // The same flow from the day: approve what is left, then hand the prompt to the agent.
+  await page.locator('.jira-button').click();
+  const dialog = page.getByRole('dialog', { name: 'Log 1 worklog to Jira' });
+  await expect(dialog.locator('.jira-day-row')).toHaveCount(1);
+  await expect(dialog.locator('.jira-day-row')).toContainText('OPS-17');
+  await dialog.getByRole('button', { name: 'Approve 1 worklog' }).click();
+  const handoff = page.getByRole('dialog', { name: 'Approved 2 worklogs' });
+  await expect(handoff).toContainText('jira-ready-worklogs');
+  await expect(handoff).toContainText('2 approved worklogs are waiting for your agent.');
+  await handoff.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('.jira-button')).toContainText('Waiting for agent');
+
+  // The agent reports each one logged; the day shows it.
+  const approved = await page.evaluate(async () => {
+    const response = await fetch('/api/jira/ready?profileId=work', { headers: { 'X-Daydiff-Token': 'e2e-token' } });
+    return response.json() as Promise<{ ready: Array<{ deliveryId: string }> }>;
+  });
+  expect(approved.ready).toHaveLength(2);
+  for (const [index, item] of approved.ready.entries()) {
+    await page.evaluate(async ({ deliveryId, id }) => {
+      await fetch('/api/jira/mark-logged', {
+        method: 'POST', headers: { 'X-Daydiff-Token': 'e2e-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profileId: 'work', deliveryId, jiraWorklogId: id }),
+      });
+    }, { deliveryId: item.deliveryId, id: String(30412 + index) });
+  }
+  await page.locator('.jira-button').click();
+  const logged = page.getByRole('dialog', { name: 'Logged to Jira' });
+  await expect(logged).toContainText('Worklog 30412');
+  await logged.getByRole('button', { name: 'Done' }).click();
+  await expect(page.locator('.jira-button')).toContainText('Logged to Jira');
+  expect(requests).toEqual([]);
 });
 
 test('removing the project policy from the UI unclassifies all time without changing confirmed totals', async ({ page }) => {
@@ -362,7 +414,6 @@ test('mobile layout keeps review and output usable without horizontal overflow',
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(ROUTE);
   await expect(page.locator('.activity-card')).toHaveCount(3);
-  await expect(page.locator('.threads-panel')).toBeVisible();
   await expect(page.locator('.activities-panel')).toBeVisible();
   await expect(page.locator('.output-panel')).toBeHidden();
   await expect(page.locator('.app-sidebar')).toBeHidden();
@@ -397,10 +448,9 @@ test('language setting localizes the full UI in Romanian and persists across rel
   await selectLanguage(page, 'ro');
   await expect(page.locator('.app-sidebar')).toContainText('Setări');
   await expect(page.locator('.app-sidebar')).toContainText('Zile');
-  await expect(page.locator('.activities-panel')).toContainText('Revizuiește activitățile');
-  await expect(page.locator('.threads-panel')).toContainText('Alege ce să incluzi');
+  await expect(page.locator('.activities-panel')).toContainText('Activitate');
   await expect(page.getByRole('button', { name: 'Anulează' })).toBeVisible();
-  await expect(page.locator('.finalize-button')).toContainText(/Marchează ziua ca verificată|Verificată/);
+  await expect(page.locator('.finalize-button')).toContainText('Confirmă ziua');
   const output = await openOutput(page);
   await expect(output.getByRole('combobox', { name: 'Publicul raportului' })).toContainText('Actualizare zilnică');
   await page.reload();

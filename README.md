@@ -37,9 +37,9 @@ There is no account, no model key and no cloud service. Everything lives in a SQ
 
 ## How it works
 
-1. **Collect.** Daydiff reads the local sources you allow: agent session files, notes, activity and calendar CSVs, a Git log. It groups related evidence into activities and proposes a duration for each.
-2. **Review.** You choose which evidence belongs to the day, fix titles, assign clients, projects and issues, and confirm the actual time. Nothing is final until you say so.
-3. **Share.** From that one reviewed set, Daydiff writes a daily update, weekly review, shift handover, client update, Jira worklog drafts or a finance allocation, in English or Romanian.
+1. **Collect.** Daydiff reads the sources you allow: agent session files, your calendars, pull requests and reviews, notes and a Git log. It groups related evidence into activities and proposes a duration for each, and picks up new work by itself while the app is open.
+2. **Review.** *Needs you* lists the few things only you can answer, such as an unconfirmed time or a missing issue key, each with a suggestion from your own sources. Accept them, adjust a task if you want, then *Confirm day*. Nothing is final until you say so.
+3. **Share.** The output panel follows along: a daily update, weekly review, shift handover, client update, timesheet (also as a Harvest, Toggl or Clockify import) or finance allocation, in English or Romanian. A monthly report for your company saves as a PDF. *Log to Jira* is its own step: you approve the worklogs, and your agent posts them.
 
 ## Install
 
@@ -79,8 +79,12 @@ npm run demo      # opens a synthetic sample day in your browser
 - **Evidence you choose.** Pick individual threads, notes and events; personal items stay pinned out even when you select everything.
 - **Time you confirm.** Proposed durations come from the evidence. You adjust them, split or merge activities, and add offline work.
 - **Outputs per audience.** Each format leaves out what its reader shouldn't see: no rates in a daily update, no other clients in a client update. See [docs/outputs.md](docs/outputs.md).
-- **Finance allocation.** A versioned policy suggests capex or opex treatment with exact decimal costs; a person approves every row.
-- **Keyboard first.** <kbd>⌘</kbd><kbd>K</kbd> for the command palette, <kbd>⌘</kbd><kbd>,</kbd> for settings, <kbd>⌘</kbd><kbd>&#92;</kbd> to toggle the sidebar (Ctrl on Windows and Linux).
+- **Quick add.** Type `1h30 APP-42 review with Ana` into <kbd>⌘</kbd><kbd>K</kbd> to add offline work to the open day.
+- **Rules you approve.** Move work from the same folder to the same project three times and Daydiff offers to do it for you from then on.
+- **Optional AI suggestions.** Turn them on and your own Claude Code or Codex proposes issue keys and clearer titles with a fast model. Each one waits under *Needs you* until you accept it. See [docs/privacy.md](docs/privacy.md#ai-suggestions-opt-in).
+- **Monthly report.** One page per month for your company: confirmed hours by project, issue and day, saved as a PDF.
+- **Finance allocation.** Off unless your company needs it. A versioned policy suggests capex or opex treatment with exact decimal costs; a person approves every row.
+- **Keyboard first.** <kbd>⌘</kbd><kbd>K</kbd> for the command palette, <kbd>⌘</kbd><kbd>,</kbd> for settings, <kbd>⌘</kbd><kbd>&#92;</kbd> to toggle the sidebar (Ctrl on Windows and Linux). One switch turns them all off.
 
 <table>
   <tr>
@@ -97,10 +101,12 @@ npm run demo      # opens a synthetic sample day in your browser
 
 ### Sources
 
-- **Agent sessions, read locally:** Claude Code, Codex, OpenCode, GitHub Copilot CLI, Pi
-- **Agents detected, imported from an export:** T3 Code, Cursor, Muse, Kiro, Antigravity / Gemini, Grok
-- **Files:** text and Markdown notes, activity CSV, calendar CSV, issue catalog CSV
-- **Other:** manual entries and a read-only Git log
+- **Agent sessions, read locally:** Claude Code, Codex, Cursor, OpenCode, GitHub Copilot CLI, Gemini CLI, Aider, Zed, Pi
+- **Agents detected, imported from an export:** T3 Code, Windsurf, Muse, Kiro, Antigravity, Grok
+- **Calendars:** Apple Calendar on macOS (including the iCloud, Google and Exchange accounts added to it), or the secret iCal address of Google Calendar, Outlook, iCloud or Fastmail; calendar CSV and `.ics` files
+- **Code:** a read-only Git log, and your pull requests and reviews through the `gh` or `glab` CLI you're signed in to
+- **Files:** text and Markdown notes, activity CSV, issue catalog CSV
+- **Other:** manual entries and quick add
 
 Formats and tested versions: [docs/sources.md](docs/sources.md).
 
@@ -144,7 +150,7 @@ Daydiff doesn't connect to Jira. Your agent does, with a Jira MCP server it alre
 prepare drafts  →  you approve in Daydiff  →  agent posts via its Jira MCP  →  agent marks them logged
 ```
 
-There are no Jira tokens or site settings in Daydiff. Details: [docs/jira-integration.md](docs/jira-integration.md).
+With AI suggestions on, *Send with Claude Code* (or Codex) runs that step for you; the agent may only add worklogs, nothing else in Jira. Otherwise copy the prompt into any agent that has Jira. There are no Jira tokens or site settings in Daydiff. Details: [docs/jira-integration.md](docs/jira-integration.md).
 
 ## Command line
 
@@ -165,7 +171,7 @@ Commands, the empty-machine setup and error codes: [docs/cli.md](docs/cli.md).
 - Excerpts are redacted before indexing. Raw transcripts are not copied into the database or any export.
 - Daydiff stores no Jira or other service credentials.
 - Profiles are isolated from each other. You can delete evidence, set retention, or purge a profile; your original files are never touched.
-- No telemetry and no network requests from the offline core.
+- No telemetry. The only network use is what you add: calendar addresses you paste, `gh`/`glab` when you connect them, and your agent CLI when AI suggestions are on.
 - The database is not encrypted at rest. Rely on your OS account and full-disk encryption.
 
 More in [docs/privacy.md](docs/privacy.md), [docs/recovery.md](docs/recovery.md) and [SECURITY.md](SECURITY.md).

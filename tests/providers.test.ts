@@ -30,7 +30,7 @@ describe('provider registry and availability-only detection', () => {
     const ids = definitions.map((definition) => definition.id);
     expect(ids).toEqual(expect.arrayContaining([
       'claude-code', 'codex', 't3-code', 'opencode', 'cursor', 'muse',
-      'github-copilot', 'kiro', 'antigravity', 'grok', 'pi',
+      'github-copilot', 'kiro', 'antigravity', 'grok', 'pi', 'gemini-cli', 'aider', 'zed', 'windsurf',
     ]));
     for (const definition of definitions) {
       expect(definition.label.length).toBeGreaterThan(1);
@@ -57,7 +57,11 @@ describe('provider registry and availability-only detection', () => {
     expect(getProviderDefinition('opencode')?.reader.sourceType).toBe('opencode');
     expect(getProviderDefinition('github-copilot')?.reader.sourceType).toBe('github-copilot');
     expect(getProviderDefinition('pi')?.reader.sourceType).toBe('pi');
-    expect(getProviderDefinition('cursor')?.reader.status).toBe('detection-only');
+    expect(getProviderDefinition('cursor')?.reader.sourceType).toBe('cursor');
+    expect(getProviderDefinition('gemini-cli')?.reader.sourceType).toBe('gemini-cli');
+    expect(getProviderDefinition('aider')?.reader.sourceType).toBe('aider');
+    expect(getProviderDefinition('zed')?.reader.sourceType).toBe('zed');
+    expect(getProviderDefinition('windsurf')?.reader.status).toBe('detection-only');
     expect(getProviderDefinition('t3-code')?.reader.status).toBe('detection-only');
   });
 
@@ -172,19 +176,19 @@ describe('provider preferences and consent-aware import', () => {
   it('explicitly reports detection-only providers and never pretends cloud chats are accessible', () => {
     const home = tempDir();
     stubHome(home);
-    mkdirSync(join(home, '.cursor', 'projects'), { recursive: true });
+    mkdirSync(join(home, '.codeium', 'windsurf'), { recursive: true });
     mkdirSync(join(home, '.t3', 'userdata'), { recursive: true });
     const service = makeService();
     createWorkProfile(service, home);
     try {
       const catalog = service.providerCatalog('work');
-      const cursor = catalog.providers.find((provider) => provider.id === 'cursor');
-      expect(cursor).toMatchObject({ available: true, enabled: false, cloudChatsAccessible: false });
-      expect(cursor?.reader.status).toBe('detection-only');
-      const preview = service.providerPreview('work', 'cursor');
+      const windsurf = catalog.providers.find((provider) => provider.id === 'windsurf');
+      expect(windsurf).toMatchObject({ available: true, enabled: false, cloudChatsAccessible: false });
+      expect(windsurf?.reader.status).toBe('detection-only');
+      const preview = service.providerPreview('work', 'windsurf');
       expect(preview).toMatchObject({ detectionOnly: true, available: true });
       expect(preview.manualImport).toMatch(/Markdown|CSV|text/i);
-      expect(() => service.importProvider('work', 'cursor', { consent: true })).toThrow(/detection-only/i);
+      expect(() => service.importProvider('work', 'windsurf', { consent: true })).toThrow(/detection-only/i);
       const t3 = service.providerCatalog('work').providers.find((provider) => provider.id === 't3-code');
       expect(t3?.available).toBe(true);
       expect(t3?.reader.status).toBe('detection-only');

@@ -152,13 +152,13 @@ export const AGENT_TOOLS: AgentTool[] = [
   tool({
     name: 'daydiff_generate_report',
     title: 'Generate deterministic Daydiff report',
-    description: 'Generate and save an offline deterministic report from a valid selectionId: daily, weekly, handover, client, worklog, or allocation. Returns reviewed report content, never raw transcripts. For worklog this creates local drafts only; nothing is sent to Jira.',
+    description: 'Generate and save an offline deterministic report from a valid selectionId: daily, weekly, handover, client, worklog, timesheet, or allocation. The timesheet can also be a harvest, toggl or clockify import file. Returns reviewed report content, never raw transcripts. For worklog this creates local drafts only; nothing is sent to Jira.',
     input: {
       profileId,
       selectionId: z.string().min(3),
-      audience: z.enum(['daily', 'weekly', 'handover', 'client', 'worklog', 'allocation']),
+      audience: z.enum(['daily', 'weekly', 'handover', 'client', 'worklog', 'timesheet', 'allocation']),
       locale: z.enum(['en', 'ro']).optional(),
-      format: z.enum(['markdown', 'json', 'csv']).optional(),
+      format: z.enum(['markdown', 'json', 'csv', 'harvest', 'toggl', 'clockify']).optional(),
       excel: z.boolean().optional().describe('Add UTF-8 BOM for spreadsheet CSV'),
     },
     readOnly: false,

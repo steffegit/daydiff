@@ -1,10 +1,11 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import { CalendarDays, Check, CornerDownLeft, Search } from 'lucide-react';
+import { CalendarDays, Check, CornerDownLeft, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DaySummary } from '../../contracts.js';
 import { cn } from '../components/ui/utils.js';
 import { useI18n } from '../i18n.js';
 import { formatCompactDuration, formatFullDateLabel } from '../time.js';
+import { parseQuickAdd, type QuickAdd } from './quickAdd.js';
 
 export interface PaletteAction {
   id: string;
@@ -20,11 +21,15 @@ interface Props {
   actions: PaletteAction[];
   days: DaySummary[];
   onSelectDate: (date: string) => void;
+  /** Adds offline work to the open day from a line like "1h30 APP-42 review with Ana". */
+  onQuickAdd?: (entry: QuickAdd) => void;
+  /** The open day, for the quick add label. */
+  date?: string;
 }
 
-interface Item { id: string; label: string; icon: ReactNode; hint?: string; group: 'actions' | 'days'; run: () => void }
+interface Item { id: string; label: string; icon: ReactNode; hint?: string; group: 'add' | 'actions' | 'days'; run: () => void }
 
-export function CommandPalette({ open, onOpenChange, actions, days, onSelectDate }: Props) {
+export function CommandPalette({ open, onOpenChange, actions, days, onSelectDate, onQuickAdd, date }: Props) {
   const { t, locale } = useI18n();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -50,8 +55,15 @@ export function CommandPalette({ open, onOpenChange, actions, days, onSelectDate
       }))
       .filter((item) => !needle || item.label.toLowerCase().includes(needle) || item.id.includes(needle))
       .slice(0, needle ? 30 : 8);
-    return [...actionItems, ...dayItems];
-  }, [actions, days, query, locale, onSelectDate]);
+    const quick = onQuickAdd ? parseQuickAdd(query) : null;
+    const addItems: Item[] = quick && onQuickAdd ? [{
+      id: 'quick-add', group: 'add', icon: <Plus className="size-3.5" />,
+      label: quick.issue && quick.title !== quick.issue ? t('palette.quickAddIssue', { title: quick.title, issue: quick.issue }) : t('palette.quickAdd', { title: quick.title }),
+      hint: `${formatCompactDuration(quick.seconds)}${date ? ` · ${formatFullDateLabel(date, locale)}` : ''}`,
+      run: () => onQuickAdd(quick),
+    }] : [];
+    return [...addItems, ...actionItems, ...dayItems];
+  }, [actions, days, query, locale, onSelectDate, onQuickAdd, date, t]);
 
   useEffect(() => { setActive((current) => Math.min(current, Math.max(0, items.length - 1))); }, [items.length]);
   useEffect(() => { listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' }); }, [active]);
@@ -97,7 +109,7 @@ export function CommandPalette({ open, onOpenChange, actions, days, onSelectDate
           <div ref={listRef} id="palette-list" role="listbox" className="max-h-[340px] overflow-y-auto p-1.5">
             {items.length === 0 && <p className="px-2.5 py-6 text-center text-[12.5px] text-faint">{t('palette.empty')}</p>}
             {items.map((item, index) => {
-              const header = item.group !== lastGroup ? (item.group === 'actions' ? t('palette.actions') : t('palette.days')) : null;
+              const header = item.group !== lastGroup ? (item.group === 'add' ? t('palette.add') : item.group === 'actions' ? t('palette.actions') : t('palette.days')) : null;
               lastGroup = item.group;
               return (
                 <div key={item.id}>

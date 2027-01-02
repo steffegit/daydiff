@@ -25,8 +25,11 @@ daydiff daily    --profile work --selection "$SEL" --lang ro --db "$DB"
 daydiff daily    --profile work --selection "$SEL" --lang ro --no-diacritics --db "$DB"
 daydiff worklog  --profile work --selection "$SEL" --draft --json --db "$DB"
 daydiff export   --profile work --selection "$SEL" --format allocation-csv --db "$DB"
+daydiff export   --profile work --selection "$SEL" --format harvest-csv --out harvest.csv --db "$DB"
 daydiff finalize --profile work --selection "$SEL" --db "$DB"
 ```
+
+`export` also writes confirmed time for other trackers: `timesheet-csv` (Daydiff's own columns), `harvest-csv`, `toggl-csv` and `clockify-csv`. Each uses that product's import columns. Harvest matches entries by the name and Toggl and Clockify by the email set in Settings, General, Time trackers. Clockify dates are written as MM/DD/YYYY and times as 24-hour HH:MM; if your Clockify profile uses another date format, change it there before importing. Only confirmed time is exported.
 
 A `selectionId` is bound to the revision it was created from. If the underlying activities change, commands that use it fail with `E_SELECTION_STALE` and you list again.
 

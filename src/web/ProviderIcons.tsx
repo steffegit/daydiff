@@ -10,6 +10,11 @@ import kiroSvg from './assets/provider-icons/kiro.svg?raw';
 import antigravitySvg from './assets/provider-icons/antigravity.svg?raw';
 import grokSvg from './assets/provider-icons/grok.svg?raw';
 import piSvg from './assets/provider-icons/pi.svg?raw';
+import geminiCliSvg from './assets/provider-icons/gemini-cli.svg?raw';
+import windsurfSvg from './assets/provider-icons/windsurf.svg?raw';
+import t3CodeSvg from './assets/provider-icons/t3-code.svg?raw';
+import aiderSvg from './assets/provider-icons/aider.svg?raw';
+import zedSvg from './assets/provider-icons/zed.svg?raw';
 
 type IconProps = Omit<SVGProps<SVGSVGElement>, 'children'> & {
   size?: number;
@@ -72,16 +77,6 @@ function LobeIcon({ svg, size = 20, className, style, ...props }: IconProps & { 
   );
 }
 
-function T3CodeIcon(props: IconProps) {
-  return (
-    <Frame {...props}>
-      <rect x="2" y="2" width="20" height="20" rx="5.5" fill="#2563EB" />
-      <path d="M6.5 8h6M9.5 8v8.5" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
-      <path d="M14 8h3.4l-2.2 3.9h1.2a2.3 2.3 0 1 1-2 3.4" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </Frame>
-  );
-}
-
 function GenericProviderIcon(props: IconProps) {
   return (
     <Frame {...props}>
@@ -102,7 +97,7 @@ function Lobe(svg: string): ComponentType<IconProps> {
 const ICONS: Record<ProviderIconKey, ComponentType<IconProps>> = {
   'claude-code': Lobe(claudeCodeSvg),
   codex: Lobe(codexSvg),
-  't3-code': T3CodeIcon,
+  't3-code': Lobe(t3CodeSvg),
   opencode: Lobe(openCodeSvg),
   cursor: Lobe(cursorSvg),
   muse: Lobe(museSvg),
@@ -111,6 +106,10 @@ const ICONS: Record<ProviderIconKey, ComponentType<IconProps>> = {
   antigravity: Lobe(antigravitySvg),
   grok: Lobe(grokSvg),
   pi: Lobe(piSvg),
+  'gemini-cli': Lobe(geminiCliSvg),
+  windsurf: Lobe(windsurfSvg),
+  aider: Lobe(aiderSvg),
+  zed: Lobe(zedSvg),
 };
 
 export function ProviderIcon({ providerId, size = 20, ...props }: IconProps & { providerId: ProviderIconKey }) {

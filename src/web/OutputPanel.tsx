@@ -1,5 +1,5 @@
 import { AlertTriangle, Copy, Download, FileText, MoreHorizontal, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Allocation, Audience, Locale, OutputFormat, ReportResult, ReviewState } from '../contracts.js';
 import { api } from './api.js';
 import { Button } from './components/ui/button.js';
@@ -12,10 +12,16 @@ import { CsvPreview } from './CsvPreview.js';
 import { useI18n, type TranslationKey } from './i18n.js';
 import { downloadText, formatCompactDuration } from './time.js';
 
-const AUDIENCES: Audience[] = ['daily', 'weekly', 'handover', 'client', 'worklog', 'allocation'];
-const FORMAT_LABEL: Record<OutputFormat, string> = { markdown: 'Markdown', json: 'JSON', csv: 'CSV' };
+const AUDIENCES: Audience[] = ['daily', 'weekly', 'handover', 'client', 'worklog', 'timesheet', 'allocation'];
+const FORMAT_LABEL: Record<OutputFormat, string> = {
+  markdown: 'Markdown', json: 'JSON', csv: 'CSV', harvest: 'Harvest CSV', toggl: 'Toggl CSV', clockify: 'Clockify CSV',
+};
+const BASE_FORMATS: OutputFormat[] = ['markdown', 'json', 'csv'];
+/** The timesheet can also be a file for another time tracker's importer. */
+const formatsFor = (audience: Audience): OutputFormat[] => audience === 'timesheet' ? [...BASE_FORMATS, 'harvest', 'toggl', 'clockify'] : BASE_FORMATS;
+const isCsv = (format: OutputFormat): boolean => format !== 'markdown' && format !== 'json';
 const DEFAULT_FORMAT: Record<Audience, OutputFormat> = {
-  daily: 'markdown', weekly: 'markdown', handover: 'markdown', client: 'markdown', worklog: 'json', allocation: 'csv',
+  daily: 'markdown', weekly: 'markdown', handover: 'markdown', client: 'markdown', worklog: 'json', timesheet: 'markdown', allocation: 'csv',
 };
 
 interface Props {
@@ -23,6 +29,8 @@ interface Props {
   locale: Locale;
   selectionId: string;
   busy: boolean;
+  /** Finance allocation is optional; its output is listed only while it is on. */
+  financeEnabled: boolean;
   onClose?: () => void;
   onChanged: () => Promise<void>;
   onError: (message: string) => void;
@@ -31,7 +39,10 @@ interface Props {
 }
 
 /** Renders the small markdown subset Daydiff templates produce: headings, bullets, paragraphs, `code`. */
-function MarkdownPreview({ content, label }: { content: string; label: string }) {
+function MarkdownPreview({ content, label, previous }: { content: string; label: string; previous: string | null }) {
+  // Lines that are new since the last render get a brief highlight, so live updates are easy to spot.
+  const before = previous === null ? null : new Set(previous.split(/\r?\n/).map((line) => line.trim()));
+  const fresh = (line: string): string | undefined => (before && line.trim() && !before.has(line.trim()) ? 'animate-flash rounded-sm' : undefined);
   const inline = (text: string): ReactNode[] => text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).map((part, index) => {
     if (part.startsWith('`') && part.endsWith('`') && part.length > 1) return <code key={index}>{part.slice(1, -1)}</code>;
     if (part.startsWith('**') && part.endsWith('**') && part.length > 3) return <strong key={index}>{part.slice(2, -2)}</strong>;
@@ -42,11 +53,40 @@ function MarkdownPreview({ content, label }: { content: string; label: string })
   const flush = (): void => {
     if (list.length === 0) return;
     const items = list;
-    blocks.push(<ul key={`ul-${blocks.length}`}>{items.map((item, index) => <li key={index}>{inline(item)}</li>)}</ul>);
+    blocks.push(<ul key={`ul-${blocks.length}`}>{items.map((item, index) => <li key={`${index}:${item}`} className={fresh(`- ${item}`) ?? fresh(`* ${item}`)}>{inline(item)}</li>)}</ul>);
     list = [];
+  };
+  let table: string[] = [];
+  const cells = (row: string): string[] => row.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+  const flushTable = (): void => {
+    if (table.length === 0) return;
+    const rows = table;
+    table = [];
+    const divider = rows[1] && /^\|?\s*:?-{3,}/.test(rows[1]) ? rows[1] : null;
+    const head = divider ? cells(rows[0] ?? '') : null;
+    const right = divider ? cells(divider).map((cell) => cell.endsWith(':')) : [];
+    const body = (divider ? rows.slice(2) : rows).map(cells);
+    blocks.push(
+      <div key={`t-${blocks.length}`} className="report-table my-2 overflow-x-auto rounded-md border border-border">
+        <table className="w-full border-collapse text-[12px]">
+          {head && (
+            <thead><tr>{head.map((cell, index) => <th key={index} className={cn('whitespace-nowrap border-b border-border px-2 py-1.5 text-left font-medium text-muted-foreground', right[index] && 'text-right')}>{inline(cell)}</th>)}</tr></thead>
+          )}
+          <tbody>
+            {body.map((row, rowIndex) => (
+              <tr key={`${rowIndex}:${row.join('|')}`} className={cn('border-t border-border first:border-t-0', fresh(rows[rowIndex + (divider ? 2 : 0)] ?? ''))}>
+                {row.map((cell, index) => <td key={index} className={cn('px-2 py-1.5 align-top [overflow-wrap:normal] [word-break:normal]', index < row.length - 1 ? 'whitespace-nowrap' : 'min-w-[180px]', right[index] && 'text-right tabular-nums')}>{inline(cell)}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>,
+    );
   };
   for (const raw of content.split(/\r?\n/)) {
     const line = raw.trimEnd();
+    if (/^\s*\|.*\|\s*$/.test(line)) { flush(); table.push(line); continue; }
+    flushTable();
     const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
     if (bullet) { list.push(bullet[1] ?? ''); continue; }
     flush();
@@ -56,14 +96,15 @@ function MarkdownPreview({ content, label }: { content: string; label: string })
       const Tag = `h${Math.min(4, (heading[1]?.length ?? 1) + 1)}` as 'h2';
       blocks.push(<Tag key={`h-${blocks.length}`}>{inline(heading[2] ?? '')}</Tag>);
     } else {
-      blocks.push(<p key={`p-${blocks.length}`}>{inline(line)}</p>);
+      blocks.push(<p key={`p-${blocks.length}:${line}`} className={fresh(line)}>{inline(line)}</p>);
     }
   }
   flush();
+  flushTable();
   return <div className="report-preview-doc report-doc report-preview" role="document" tabIndex={0} aria-label={label}>{blocks}</div>;
 }
 
-export function OutputPanel({ state, locale, selectionId, busy, onClose, onChanged, onError, onToast, className }: Props) {
+export function OutputPanel({ state, locale, selectionId, busy, financeEnabled, onClose, onChanged, onError, onToast, className }: Props) {
   const { t } = useI18n();
   const [audience, setAudience] = useState<Audience>('daily');
   const [format, setFormat] = useState<OutputFormat>('markdown');
@@ -87,28 +128,16 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
     } catch { /* allocation list simply stays empty */ }
   };
 
-  // Show the last saved output for this audience, but only if it covers the day on screen.
-  useEffect(() => {
-    let cancelled = false;
-    setReport(null);
-    void api<{ report: ReportResult | null }>(`/api/report/latest?profileId=${encodeURIComponent(state.profile.id)}&audience=${audience}`)
-      .then((result) => {
-        if (cancelled || !result.report) return;
-        if (result.report.window.start !== state.window.start || result.report.window.end !== state.window.end) return;
-        setReport(result.report);
-      })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [state.profile.id, audience, state.window.start, state.window.end]);
-
   useEffect(() => { if (audience === 'allocation') void loadAllocations(); }, [audience, state.profile.id, state.activities, state.profile.checkpoint, state.filters.clientId, state.filters.projectId]);
+
+  useEffect(() => { if (!financeEnabled && audience === 'allocation') chooseAudience('daily'); }, [financeEnabled]);
 
   const chooseAudience = (next: Audience): void => {
     setAudience(next);
     setFormat(DEFAULT_FORMAT[next]);
   };
 
-  const generate = async (): Promise<ReportResult | null> => {
+  const generate = async (silent = false): Promise<ReportResult | null> => {
     setGenerating(true);
     try {
       if (noDiacritics !== state.profile.noDiacritics) {
@@ -120,15 +149,32 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
           clientId: state.filters.clientId, projectId: state.filters.projectId,
         },
       });
-      setReport(result);
+      setReport((current) => {
+        previousContent.current = current && current.audience === result.audience && current.format === result.format ? current.content : null;
+        return result;
+      });
       if (audience === 'allocation') await loadAllocations();
-      onToast(t('output.generatedToast'));
+      if (!silent) onToast(t('output.generatedToast'));
       return result;
     } catch (error) {
-      onError(error instanceof Error ? error.message : t('output.generateError'));
+      if (!silent) onError(error instanceof Error ? error.message : t('output.generateError'));
+      else setReport(null);
       return null;
     } finally { setGenerating(false); }
   };
+
+  // The output follows the review: any change to the day, the audience or the format rebuilds it.
+  const previousContent = useRef<string | null>(null);
+  const signature = useMemo(() => JSON.stringify([
+    state.profile.id, state.selection.id, state.window.start, state.filters, audience, format, locale, noDiacritics,
+    state.activities.map((activity) => [activity.id, activity.revision, activity.timeEntries.map((entry) => `${entry.revision}:${entry.confirmedSeconds}`)]),
+  ]), [state, audience, format, locale, noDiacritics]);
+  const generateRef = useRef(generate);
+  generateRef.current = generate;
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void generateRef.current(true); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [signature]);
 
   const openSplit = (allocation: Allocation): void => {
     const first = Math.floor(allocation.seconds / 2 / 60) * 60;
@@ -159,8 +205,8 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
     } catch (error) { onError(error instanceof Error ? error.message : t('output.splitError')); }
   };
 
-  const extension = format === 'markdown' ? 'md' : format;
-  const mime = format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : 'text/markdown';
+  const extension = format === 'markdown' ? 'md' : isCsv(format) ? 'csv' : format;
+  const mime = format === 'json' ? 'application/json' : isCsv(format) ? 'text/csv' : 'text/markdown';
   const audienceLabel = (value: Audience): string => t(`output.audience.${value}.label` as TranslationKey);
   const audienceHint = (value: Audience): string => t(`output.audience.${value}.hint` as TranslationKey);
   const totalsByCurrency = new Map<string, { seconds: number; cost: number; missing: number }>();
@@ -186,7 +232,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {AUDIENCES.map((item) => <SelectItem key={item} value={item}>{audienceLabel(item)}</SelectItem>)}
+            {AUDIENCES.filter((item) => item !== 'allocation' || financeEnabled).map((item) => <SelectItem key={item} value={item}>{audienceLabel(item)}</SelectItem>)}
           </SelectContent>
         </Select>
         <span className="flex-1" />
@@ -195,7 +241,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end">
-            {(['markdown', 'json', 'csv'] as OutputFormat[]).map((value) => <SelectItem key={value} value={value}>{FORMAT_LABEL[value]}</SelectItem>)}
+            {formatsFor(audience).map((value) => <SelectItem key={value} value={value}>{FORMAT_LABEL[value]}</SelectItem>)}
           </SelectContent>
         </Select>
         <Tooltip content={report ? t('output.regenerate') : t('output.generate')}>
@@ -212,6 +258,10 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <p className="audience-hint px-5 pt-4 text-[12px] leading-relaxed text-faint">{audienceHint(audience)}</p>
+        <p className="output-live flex items-center gap-1.5 px-5 pt-1.5 text-[11.5px] text-faint" aria-live="polite">
+          <span className={cn('size-1.5 rounded-full bg-brand transition-opacity', generating ? 'animate-pulse' : 'opacity-60')} aria-hidden="true" />
+          {t('output.live')}
+        </p>
 
         {report ? (
           <div className="preview-block px-5 pb-6 pt-3">
@@ -227,8 +277,8 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
                 {report.warnings.map((warning) => <li key={warning}>{warning}</li>)}
               </ul>
             )}
-            {report.format === 'markdown' && <MarkdownPreview content={report.content} label={t('output.previewAria')} />}
-            {report.format === 'csv' && <CsvPreview content={report.content} title={audienceLabel(report.audience)} />}
+            {report.format === 'markdown' && <MarkdownPreview content={report.content} previous={previousContent.current} label={t('output.previewAria')} />}
+            {isCsv(report.format) && <CsvPreview content={report.content} title={audienceLabel(report.audience)} />}
             {report.format === 'json' && <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>}
           </div>
         ) : (
@@ -236,7 +286,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
             <FileText className="mb-2 size-5 text-faint" />
             <strong className="text-[13px] font-medium">{t('output.emptyTitle')}</strong>
             <p className="mt-0.5 max-w-[260px] text-[12.5px] text-muted-foreground">{t('output.emptyBody')}</p>
-            <Button variant="primary" size="sm" className="mt-4" disabled={generating || busy} onClick={() => { void generate(); }}>
+            <Button variant="secondary" size="sm" className="mt-4" disabled={generating || busy} onClick={() => { void generate(); }}>
               {generating ? <RefreshCw className="animate-spin" /> : null}
               {generating ? t('output.generating') : t('output.generateAudience', { audience: audienceLabel(audience) })}
             </Button>
@@ -312,7 +362,7 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
           <Copy />
           {t('common.copy')}
         </Button>
-        <Button variant="secondary" size="sm" disabled={!report} onClick={() => { if (report) downloadText(`daydiff-${report.audience}-${report.locale}.${extension}`, report.content, mime); }}>
+        <Button variant="secondary" size="sm" disabled={!report} onClick={() => { if (report) downloadText(`daydiff-${isCsv(report.format) && report.format !== 'csv' ? report.format : report.audience}-${report.locale}.${extension}`, report.content, mime); }}>
           <Download />
           {t('output.saveFile')}
         </Button>

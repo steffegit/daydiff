@@ -1,8 +1,9 @@
-import { Check, ChevronLeft, ChevronRight, Menu, Moon, PanelLeft, PanelRight, Sun, Undo2 } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Loader2, Menu, Moon, PanelLeft, PanelRight, Send, Sun, Undo2 } from 'lucide-react';
 import { Button } from '../components/ui/button.js';
 import { DatePicker } from '../components/ui/date-picker.js';
 import { Tooltip } from '../components/ui/tooltip.js';
 import { cn } from '../components/ui/utils.js';
+import type { JiraDayState } from '../day/JiraDialog.js';
 import { useI18n } from '../i18n.js';
 import { addCalendarDays, formatDateLabel, formatFullDateLabel, todayInTimezone } from '../time.js';
 
@@ -11,21 +12,26 @@ interface Props {
   timezone: string;
   busy: boolean;
   reviewed: boolean;
+  /** Open "Needs you" items; shown as a count beside the date. */
+  needsCount: number;
+  jiraState: JiraDayState;
   theme: 'dark' | 'light';
   outputOpen: boolean;
   sidebarHidden: boolean;
   compact: boolean;
   onChangeDate: (date: string) => void;
   onUndo: () => void;
-  onFinalize: () => void;
+  onConfirm: () => void;
+  onReopen: () => void;
+  onLogToJira: () => void;
   onToggleTheme: () => void;
   onToggleOutput: () => void;
   onShowSidebar: () => void;
 }
 
 export function DayHeader({
-  date, timezone, busy, reviewed, theme, outputOpen, sidebarHidden, compact,
-  onChangeDate, onUndo, onFinalize, onToggleTheme, onToggleOutput, onShowSidebar,
+  date, timezone, busy, reviewed, needsCount, jiraState, theme, outputOpen, sidebarHidden, compact,
+  onChangeDate, onUndo, onConfirm, onReopen, onLogToJira, onToggleTheme, onToggleOutput, onShowSidebar,
 }: Props) {
   const { t, locale } = useI18n();
   const themeLabel = t('nav.switchTheme', { mode: t(theme === 'dark' ? 'nav.lightMode' : 'nav.darkMode') });
@@ -56,29 +62,52 @@ export function DayHeader({
         locale={locale}
         ariaLabel={t('top.workDate')}
         className="min-w-0"
-        triggerClassName="day-title h-7 max-w-full border-transparent px-1.5 text-[14px] font-semibold hover:bg-accent [&>svg:first-child]:hidden"
+        triggerClassName="day-title h-7 max-w-full shrink-0 border-transparent px-1.5 text-[14px] font-semibold hover:bg-accent [&>svg:first-child]:hidden"
         label={compact ? formatDateLabel(date, locale) : formatFullDateLabel(date, locale)}
       />
-      <span className="date-caption hidden truncate text-faint md:inline">{timezone}</span>
+      <span className="date-caption hidden min-w-0 truncate text-faint lg:inline">{timezone}</span>
+      {reviewed ? (
+        <span key="confirmed" className="day-state animate-badge ml-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 text-[11.5px] font-medium leading-5 text-brand">
+          <Check className="size-3" aria-hidden="true" />{t('day.confirmed')}
+        </span>
+      ) : needsCount > 0 ? (
+        <span key={`needs-${needsCount}`} className="day-state animate-badge ml-1 inline-flex shrink-0 items-center rounded-full bg-warning/12 px-2 text-[11.5px] font-medium leading-5 text-warning tabular">
+          {needsCount === 1 ? t('day.needsOne') : t('day.needsMany', { count: needsCount })}
+        </span>
+      ) : null}
       <span className="min-w-2 flex-1" />
       <Tooltip content={t('top.undoHint')}>
-        <Button variant="ghost" size={compact ? 'iconSm' : 'sm'} disabled={busy} onClick={onUndo} aria-label={t('top.undo')}>
+        <Button variant="ghost" size="iconSm" disabled={busy} onClick={onUndo} aria-label={t('top.undo')}>
           <Undo2 />
-          {!compact && <span>{t('top.undo')}</span>}
         </Button>
       </Tooltip>
-      <Tooltip content={reviewed ? t('day.reviewedHint') : t('day.finalizeHint')}>
+      {reviewed && (
+        <Button variant="ghost" size="sm" className="reopen-button" disabled={busy} onClick={onReopen}>
+          <span className={cn(compact && 'sr-only')}>{t('day.reopen')}</span>
+        </Button>
+      )}
+      <Tooltip content={!reviewed && jiraState === 'none' ? t('jira.confirmFirst') : t('jira.log')}>
         <Button
-          variant="secondary"
+          variant={reviewed && (jiraState === 'none' || jiraState === 'draft') ? 'primary' : 'secondary'}
           size="sm"
-          className={cn('finalize-button ml-1', reviewed && 'border-transparent text-brand')}
-          disabled={busy}
-          onClick={onFinalize}
+          className={cn('jira-button ml-1', jiraState === 'logged' && 'text-brand')}
+          disabled={busy || (!reviewed && jiraState === 'none')}
+          onClick={onLogToJira}
         >
-          <Check />
-          <span className={cn(compact && 'sr-only')}>{reviewed ? t('day.reviewed') : t('day.finalize')}</span>
+          {jiraState === 'logged' ? <Check /> : jiraState === 'waiting' ? <Loader2 className="animate-spin [animation-duration:2.4s]" /> : <Send />}
+          <span className={cn(compact && 'sr-only')}>
+            {jiraState === 'logged' ? t('jira.logged') : jiraState === 'waiting' ? t('jira.waiting') : t('jira.log')}
+          </span>
         </Button>
       </Tooltip>
+      {!reviewed && (
+        <Tooltip content={t('day.confirmHint')}>
+          <Button variant="primary" size="sm" className="finalize-button ml-1" disabled={busy} onClick={onConfirm}>
+            <Check />
+            <span className={cn(compact && 'sr-only')}>{t('day.confirm')}</span>
+          </Button>
+        </Tooltip>
+      )}
       <Tooltip content={themeLabel}>
         <Button variant="ghost" size="iconSm" className="theme-toggle ml-1" aria-label={themeLabel} onClick={onToggleTheme}>
           {theme === 'dark' ? <Sun /> : <Moon />}

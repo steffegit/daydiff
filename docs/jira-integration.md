@@ -13,9 +13,11 @@ Give your agent two MCP servers:
 
 ## The flow
 
-1. **Prepare drafts.** In the app, open Settings → Jira and choose *Prepare drafts for <day>*. An agent can do the same with `daydiff_prepare_jira_drafts`, and the CLI with `daydiff jira drafts`. Every activity with an issue key and confirmed time becomes one draft per time entry.
-2. **Approve.** Approve each draft in Settings → Jira or with `daydiff jira approve`. Approval is a human step: there is no MCP tool for it.
-3. **Log.** Ask your agent to log your approved time. It calls `daydiff_jira_ready_worklogs`, posts each worklog with its Jira MCP server using the fields exactly as given, and calls `daydiff_jira_mark_logged` for each one it posted.
+1. **Confirm the day.** *Confirm day* accepts the proposed times and marks the day reviewed. It does not approve anything for Jira.
+2. **Approve.** Press *Log to Jira* in the day's header. Daydiff builds one draft per confirmed time entry with an issue key and shows them with their issue, time, start and comment; anything that can't be posted yet says why. Tick the ones that are right and choose *Approve*. Approval is a human step: there is no MCP tool for it. Outside the app, an agent can prepare drafts with `daydiff_prepare_jira_drafts` and you approve them with `daydiff jira approve`.
+3. **Log.** The dialog then gives you a prompt to paste into your agent. The agent calls `daydiff_jira_ready_worklogs`, posts each worklog with its Jira MCP server using the fields exactly as given, and calls `daydiff_jira_mark_logged` for each one it posted. The header button shows *Waiting for agent* until every approved worklog is logged, then *Logged to Jira*.
+
+Settings → Jira still lists every draft, approval and logged worklog across days.
 
 A worklog handed to the agent looks like this:
 
@@ -58,13 +60,22 @@ Once a worklog is marked as logged, preparing drafts again never creates a secon
 
 `SENDING`, `UNKNOWN` and `FAILED` only appear on records created by older Daydiff versions, which posted to Jira directly. They can be marked as logged or discarded.
 
+## Sending from the app
+
+With AI suggestions turned on (Settings, General) and Claude Code or Codex installed with a Jira MCP server, the handoff step shows *Send with Claude Code* (or Codex). It runs the same flow headless on your own subscription:
+
+- Claude Code: `claude -p --model haiku --no-session-persistence --tools ""` with Daydiff's MCP server added, and `--allowedTools` limited to `daydiff_jira_ready_worklogs`, `daydiff_jira_mark_logged`, the Jira server's read-only tools and its add-worklog tool (`addWorklogToJiraIssue` or `jira_add_worklog`).
+- Codex: `codex exec --ephemeral --sandbox read-only` with `approval_policy="never"`; the Jira server runs only tools marked read-only, plus the add-worklog tool approved by name.
+
+Any other tool call is denied, so the agent cannot edit, move or delete anything in Jira. Copying the prompt into an agent you drive yourself still works the same way.
+
 ## Commands and tools
 
 | Step | App | CLI | MCP |
 |---|---|---|---|
-| Prepare | Settings → Jira → *Prepare drafts* | `daydiff jira drafts --profile ID --selection ID` | `daydiff_prepare_jira_drafts` |
+| Prepare | *Log to Jira* in the day header (or Settings → Jira → *Prepare drafts*) | `daydiff jira drafts --profile ID --selection ID` | `daydiff_prepare_jira_drafts` |
 | Review | Settings → Jira | `daydiff jira deliveries --profile ID [--state S]` | `daydiff_jira_list_deliveries` |
-| Approve | *Approve* | `daydiff jira approve --profile ID --id ID` | none, by design |
+| Approve | *Approve* in the *Log to Jira* dialog | `daydiff jira approve --profile ID --id ID` | none, by design |
 | Hand over | | `daydiff jira ready --profile ID` | `daydiff_jira_ready_worklogs` |
 | Record | *Mark as logged* | `daydiff jira mark-logged --profile ID --id ID [--jira-worklog ID]` | `daydiff_jira_mark_logged` |
 | Discard | *Discard* | `daydiff jira discard --profile ID --id ID` | none |

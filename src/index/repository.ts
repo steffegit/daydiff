@@ -270,7 +270,7 @@ export class Repository {
   getGlobalSettings(): GlobalSettings {
     const row = this.db.prepare('SELECT * FROM global_settings WHERE id=1').get() as {
       locale: string; theme: string; timezone: string | null; retention: string;
-      provider_defaults: string; client_defaults: string; updated_at: string;
+      provider_defaults: string; client_defaults: string; preferences?: string; updated_at: string;
     } | undefined;
     if (!row) {
       const initial = { ...DEFAULT_GLOBAL_SETTINGS, updatedAt: this.clock() };
@@ -279,20 +279,20 @@ export class Repository {
         initial.locale, initial.theme, initial.timezone, JSON.stringify(initial.retention),
         JSON.stringify(initial.providerDefaults), JSON.stringify(initial.clientDefaults), initial.updatedAt,
       );
-      return { ...initial, retention: { ...initial.retention } };
+      return { ...initial, retention: { ...initial.retention }, preferences: { ...initial.preferences } };
     }
     return hydrateGlobalSettings({
       locale: row.locale, theme: row.theme, timezone: row.timezone, retention: row.retention,
-      providerDefaults: row.provider_defaults, clientDefaults: row.client_defaults, updatedAt: row.updated_at,
+      providerDefaults: row.provider_defaults, clientDefaults: row.client_defaults, preferences: row.preferences, updatedAt: row.updated_at,
     });
   }
 
   updateGlobalSettings(patch: unknown): GlobalSettings {
     const current = this.getGlobalSettings();
     const next = applyGlobalSettingsPatch(current, patch, this.clock());
-    this.db.prepare(`UPDATE global_settings SET locale=?,theme=?,timezone=?,retention=?,provider_defaults=?,client_defaults=?,updated_at=? WHERE id=1`).run(
+    this.db.prepare(`UPDATE global_settings SET locale=?,theme=?,timezone=?,retention=?,provider_defaults=?,client_defaults=?,preferences=?,updated_at=? WHERE id=1`).run(
       next.locale, next.theme, next.timezone, JSON.stringify(next.retention),
-      JSON.stringify(next.providerDefaults), JSON.stringify(next.clientDefaults), next.updatedAt,
+      JSON.stringify(next.providerDefaults), JSON.stringify(next.clientDefaults), JSON.stringify(next.preferences), next.updatedAt,
     );
     return this.getGlobalSettings();
   }
@@ -941,8 +941,11 @@ export class Repository {
     content: string; finalizedAt?: string | null;
   }): string {
     const id = stableId('report', input.profileId, input.selectionId ?? '', input.audience, input.locale, input.format, JSON.stringify(input.activityRevisions));
-    this.db.prepare(`INSERT OR REPLACE INTO reports(id,profile_id,selection_id,audience,locale,format,activity_revisions,window_start,window_end,template_version,finalized_at,content,stale,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)`).run(
+    // Regenerating the same output must not clear a day's "reviewed" mark, so finalized_at only ever gets set.
+    this.db.prepare(`INSERT INTO reports(id,profile_id,selection_id,audience,locale,format,activity_revisions,window_start,window_end,template_version,finalized_at,content,stale,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)
+      ON CONFLICT(id) DO UPDATE SET template_version=excluded.template_version, content=excluded.content, stale=0,
+        created_at=excluded.created_at, finalized_at=COALESCE(excluded.finalized_at, reports.finalized_at)`).run(
       id, input.profileId, input.selectionId, input.audience, input.locale, input.format,
       JSON.stringify(input.activityRevisions), input.windowStart, input.windowEnd, input.templateVersion,
       input.finalizedAt ?? null, input.content, this.clock(),
