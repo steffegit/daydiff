@@ -1,14 +1,6 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/mark-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/mark-light.svg">
-    <img src="docs/assets/readme/mark-light.svg" alt="Daydiff" width="72">
-  </picture>
+  <img src="docs/assets/readme/banner.svg" alt="Daydiff — git diff, but for your day." width="100%">
 </p>
-
-<h1 align="center">Daydiff</h1>
-
-<p align="center">Turn a day of agent threads, notes and meetings into a reviewed update, a timesheet and Jira worklogs. On your own machine.</p>
 
 <p align="center">
   <a href="https://github.com/steffegit/daydiff/releases/latest">Download</a> ·
