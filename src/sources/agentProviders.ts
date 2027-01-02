@@ -6,6 +6,7 @@ import { emptyCoverage } from '../index/repository.js';
 import { digest } from '../util/id.js';
 import { redactExcerpt, redactText } from '../util/redact.js';
 import { MAX_STORED_PARTS_PER_THREAD } from './agents.js';
+import { firstPromptTitle, tidyTitle } from './titles.js';
 import type { ImportedRecord, ReadResult, SourceAdapter } from './types.js';
 
 export type ProviderKind = 'opencode' | 'github-copilot' | 'pi' | 'cursor' | 'gemini-cli' | 'aider' | 'zed';
@@ -81,10 +82,31 @@ export interface ParsedPart {
   dedupeKey?: string;
 }
 
-export type PartGroups = Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>;
+export interface PartGroup {
+  locator: string;
+  parts: ParsedPart[];
+  files: Set<string>;
+  /** The session's name in the app that recorded it, when it keeps one. */
+  title?: string;
+  /** The folder the session ran in, when the source records it. */
+  cwd?: string;
+}
+
+export type PartGroups = Map<string, PartGroup>;
+
+/** Records a session's own title or folder, so the record is named the way the app names it. */
+export function setGroupInfo(groups: PartGroups, sessionId: string, info: { title?: unknown; cwd?: unknown }, locator: string): void {
+  let group = groups.get(sessionId);
+  if (!group) {
+    group = { locator, parts: [], files: new Set() };
+    groups.set(sessionId, group);
+  }
+  if (typeof info.title === 'string' && info.title.trim()) group.title = info.title;
+  if (typeof info.cwd === 'string' && info.cwd.trim()) group.cwd = info.cwd;
+}
 
 export function addPart(
-  groups: Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>,
+  groups: PartGroups,
   sessionId: string,
   part: ParsedPart,
   locator: string,
@@ -103,7 +125,7 @@ export function addPart(
 
 export function buildRecords(
   kind: ProviderKind,
-  groups: Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>,
+  groups: PartGroups,
   root: string,
   warnings: string[],
   quarantined: number,
@@ -122,8 +144,8 @@ export function buildRecords(
     }));
     const first = parts[0]?.timestamp ?? new Date(0).toISOString();
     const last = parts.at(-1)?.timestamp ?? first;
-    const title = parts.find((part) => part.actor === 'human')?.text.replace(/\s+/g, ' ').slice(0, 100)
-      ?? `${kind} session ${sessionId.slice(0, 8)}`;
+    const named = group.title ? tidyTitle(redactText(group.title)) : '';
+    const title = named || firstPromptTitle(parts) || `${kind} session ${sessionId.slice(0, 8)}`;
     const combined = parts.map((part) => part.text).join('\n');
     const issue = /\b[A-Z][A-Z0-9]+-\d+\b/.exec(combined)?.[0] ?? null;
     const nativeId = sessionId;
@@ -144,6 +166,8 @@ export function buildRecords(
         eventCount: parts.length,
         omittedSnippets: omitted,
         maxStoredSnippetChars: 4_000,
+        ...(group.cwd ? { cwd: group.cwd } : {}),
+        titleSource: named ? 'app' : 'prompt',
       },
     });
   }
@@ -183,7 +207,7 @@ function openCodeRole(table: string, rowType: unknown, data: Record<string, unkn
 
 function readOpenCodeDatabase(
   databasePath: string,
-  groups: Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>,
+  groups: PartGroups,
   warnings: string[],
 ): number {
   let quarantined = 0;
@@ -238,6 +262,16 @@ function readOpenCodeDatabase(
         }, databasePath, databasePath);
       }
     }
+    if (tables.has('session')) {
+      const columns = new Set((db.prepare('PRAGMA table_info(session)').all() as Array<{ name: string }>).map((row) => row.name));
+      if (columns.has('id') && columns.has('title')) {
+        const directory = columns.has('directory') ? 'directory' : 'NULL';
+        for (const row of db.prepare(`SELECT id, title, ${directory} AS directory FROM session`).iterate() as Iterable<{ id: unknown; title: unknown; directory: unknown }>) {
+          if (typeof row.id !== 'string' || !groups.has(row.id)) continue;
+          setGroupInfo(groups, row.id, { title: openCodeTitle(row.title), cwd: row.directory }, databasePath);
+        }
+      }
+    }
   } catch (error) {
     warnings.push(`${basename(databasePath)}: could not read OpenCode database (${error instanceof Error ? error.message : 'unknown error'})`);
   } finally {
@@ -248,7 +282,7 @@ function readOpenCodeDatabase(
 
 function readOpenCodeLegacyFiles(
   root: string,
-  groups: Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>,
+  groups: PartGroups,
   warnings: string[],
 ): number {
   let quarantined = 0;
@@ -293,12 +327,24 @@ function readOpenCodeLegacyFiles(
       id: messageId, timestamp, actor: role === 'user' ? 'human' : 'agent', text, dedupeKey: `${sessionId}:${messageId}`,
     }, root, file);
   }
+  for (const file of filesRecursively(join(root, 'storage', 'session'), (name) => name.endsWith('.json'))) {
+    try {
+      const info = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+      if (typeof info.id === 'string' && groups.has(info.id)) setGroupInfo(groups, info.id, { title: openCodeTitle(info.title), cwd: info.directory }, root);
+    } catch { /* a session file that is not JSON only costs its title */ }
+  }
   return quarantined;
+}
+
+/** OpenCode names a session "New session - <date>" until it has generated a title. */
+function openCodeTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string' || /^(?:New|Child) session - \d{4}-/.test(value)) return undefined;
+  return value;
 }
 
 function readOpenCode(locator: string): ReadResult {
   const warnings: string[] = [];
-  const groups = new Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>();
+  const groups: PartGroups = new Map();
   let quarantined = 0;
   let stats;
   try { stats = statSync(locator); } catch { stats = null; }
@@ -324,7 +370,7 @@ function readOpenCode(locator: string): ReadResult {
 
 function readCopilot(locator: string): ReadResult {
   const warnings: string[] = [];
-  const groups = new Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>();
+  const groups: PartGroups = new Map();
   let quarantined = 0;
   let stats;
   try { stats = statSync(locator); } catch { stats = null; }
@@ -382,7 +428,7 @@ function readCopilot(locator: string): ReadResult {
 
 function readPi(locator: string): ReadResult {
   const warnings: string[] = [];
-  const groups = new Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>();
+  const groups: PartGroups = new Map();
   let quarantined = 0;
   let stats;
   try { stats = statSync(locator); } catch { stats = null; }

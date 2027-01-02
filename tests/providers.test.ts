@@ -217,6 +217,8 @@ describe('new local agent readers parse sanitized fixtures', () => {
     insert.run('msg_tool', 'ses_opencode_1', 'tool', 3, Date.parse('2027-01-08T09:06:00+02:00'), Date.parse('2027-01-08T09:06:00+02:00'),
       JSON.stringify({ time: { created: Date.parse('2027-01-08T09:06:00+02:00') }, content: 'tool output ignored' }));
     insert.run('msg_bad', 'ses_opencode_1', 'assistant', 4, Date.parse('2027-01-08T09:07:00+02:00'), Date.parse('2027-01-08T09:07:00+02:00'), '{invalid');
+    db.exec('CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT NOT NULL, directory TEXT NOT NULL)');
+    db.prepare('INSERT INTO session(id,title,directory) VALUES (?,?,?)').run('ses_opencode_1', 'APP-42 export fix', '/home/ana/portal');
     db.close();
 
     const service = makeService();
@@ -228,6 +230,7 @@ describe('new local agent readers parse sanitized fixtures', () => {
       expect(result.coverage.partial).toBe(true);
       const evidence = service.repo.listEvidence('work')[0]!;
       expect(evidence.nativeId).toBe('ses_opencode_1');
+      expect(evidence.title).toBe('APP-42 export fix');
       expect(evidence.evidenceType).toBe('agent-thread');
       expect(evidence.issue).toBe('APP-42');
       expect(evidence.metadata.parts).toHaveLength(2);

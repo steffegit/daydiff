@@ -6,7 +6,7 @@ import { emptyCoverage } from '../index/repository.js';
 import { digest } from '../util/id.js';
 import {
   addPart, buildRecords, contentText, createProviderAdapter, fileMtimeIso, jsonlLines, normalizeTimestamp,
-  type ParsedPart, type PartGroups,
+  type ParsedPart, type PartGroups, setGroupInfo,
 } from './agentProviders.js';
 import type { ReadResult, SourceAdapter } from './types.js';
 
@@ -147,6 +147,7 @@ function readCursor(locator: string): ReadResult {
         untimed.push(...found);
       }
       if (untimed.length === 0) continue;
+      setGroupInfo(groups, composerId, { title: composer.name }, path);
       // Newer bubbles carry their own time; older ones fall back to the chat's start and end.
       const spread = spreadMessages(untimed, created, updated);
       for (const [index, message] of untimed.entries()) {
@@ -300,6 +301,7 @@ function readGemini(locator: string): ReadResult {
       continue;
     }
     let sessionId: string | null = null;
+    let sessionSummary: unknown;
     let messages: GeminiMessage[] = [];
     if (file.endsWith('.jsonl')) {
       const applied = applyGeminiLines(raw, file, warnings);
@@ -310,6 +312,7 @@ function readGemini(locator: string): ReadResult {
       try {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId : null;
+        sessionSummary = parsed.summary;
         messages = Array.isArray(parsed.messages) ? parsed.messages.filter((item) => item && typeof item === 'object') as GeminiMessage[] : [];
       } catch {
         quarantined += 1;
@@ -318,6 +321,7 @@ function readGemini(locator: string): ReadResult {
       }
     }
     const session = sessionId || basename(file).replace(/\.jsonl?$/, '');
+    if (sessionSummary !== undefined) setGroupInfo(groups, session, { title: sessionSummary }, locator);
     for (const [index, message] of messages.entries()) {
       const actor = geminiActor(message.type);
       const text = contentText(message.content);
@@ -522,9 +526,10 @@ function readZed(locator: string): ReadResult {
     const columns = new Set((db.prepare('PRAGMA table_info(threads)').all() as Array<{ name: string }>).map((row) => row.name));
     if (!columns.has('data') || !columns.has('updated_at')) return missing(`${basename(path)}: unsupported Zed threads database`);
     const created = columns.has('created_at') ? 'created_at' : 'NULL';
+    const summary = columns.has('summary') ? 'summary' : 'NULL';
     const since = windowStart();
-    const rows = db.prepare(`SELECT id, updated_at, ${created} AS created_at, data_type, data FROM threads`).iterate() as Iterable<{
-      id: string; updated_at: string; created_at: string | null; data_type: string; data: Buffer | string;
+    const rows = db.prepare(`SELECT id, updated_at, ${created} AS created_at, ${summary} AS summary, data_type, data FROM threads`).iterate() as Iterable<{
+      id: string; updated_at: string; created_at: string | null; summary: string | null; data_type: string; data: Buffer | string;
     }>;
     for (const row of rows) {
       const updated = normalizeTimestamp(row.updated_at);
@@ -543,6 +548,9 @@ function readZed(locator: string): ReadResult {
       for (const part of spreadMessages(zedMessages(thread), start, updated)) {
         addPart(groups, row.id, { ...part, dedupeKey: `${row.id}:${part.id}` }, path, path);
       }
+      // Zed names a thread "New Thread" until it has summarised it.
+      const name = [row.summary, thread.title, thread.summary].find((value) => typeof value === 'string' && value.trim() && value !== 'New Thread');
+      if (groups.has(row.id)) setGroupInfo(groups, row.id, { title: name }, path);
     }
   } catch (error) {
     warnings.push(`${basename(path)}: could not read Zed threads (${errorText(error)})`);

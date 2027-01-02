@@ -52,6 +52,7 @@ describe('Cursor reader', () => {
     const record = result.records.find((item) => item.nativeId === 'c1')!;
     expect(record.nativeId).toBe('c1');
     expect(record.issue).toBe('PORTAL-12');
+    expect(record.title).toBe('Fix login');
     expect(record.parts?.map((part) => part.actor)).toEqual(['human', 'agent', 'human']);
     expect(record.parts?.[2]?.timestamp).toBe(at(30));
     expect(result.coverage.quarantined).toBe(1);
@@ -205,6 +206,8 @@ describe('Zed reader', () => {
     expect(cache?.parts?.map((part) => part.text)).toEqual(['Add a cache for CACHE-9', 'Added an LRU cache.', 'Ship it']);
     expect(cache?.parts?.map((part) => part.timestamp)).toEqual([at(0), at(15), at(30)]);
     expect(cache?.issue).toBe('CACHE-9');
+    expect(cache?.title).toBe('Cache');
+    expect(byId.get('t-old')?.title).toBe('Old');
     expect(byId.get('t-old')?.parts?.map((part) => part.text)).toEqual(['Explain this', 'It parses input.']);
     expect(result.coverage.quarantined).toBe(1);
     expect(zedAdapter.countRecent?.(dir, base - DAY)).toBe(3);

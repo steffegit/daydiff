@@ -1,5 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { DetectedProvider, DetectedSession, Locale, ProviderId, QuickSetupResult, SetupDetection, SetupSessionsResponse, SourceType } from '../contracts.js';
 import { AGENT_TASK_MARKER } from '../integrations/agent-runner.js';
 import { isValidTimezone } from '../settings/global.js';
@@ -62,6 +62,12 @@ export function detectSetup(service: DaydiffService, now: string): SetupDetectio
 
 const MAX_LISTED_SESSIONS = 200;
 
+/** The last part of a session's working folder, the name people know their project by. */
+function folderName(cwd: unknown): string | null {
+  if (typeof cwd !== 'string' || !cwd.trim()) return null;
+  return basename(cwd.replace(/[\\/]+$/, '')) || null;
+}
+
 /**
  * The sessions behind a provider's "N sessions last week", for the person to look through before
  * they start. Reads the history on request, keeps nothing and never leaves this computer.
@@ -83,7 +89,7 @@ export function listRecentSessions(service: DaydiffService, providerId: Provider
       startedAt: record.timestamp,
       endedAt: record.endTimestamp ?? record.timestamp,
       messages: record.parts?.length ?? Number(record.metadata?.eventCount ?? 0),
-      workspace: workspaceOf(type ?? undefined, record.locator, record.title)?.label ?? null,
+      workspace: folderName(record.metadata?.cwd) ?? workspaceOf(type ?? undefined, record.locator, record.title)?.label ?? null,
     }))
     .sort((a, b) => b.endedAt.localeCompare(a.endedAt));
   return { providerId, sessions: sessions.slice(0, MAX_LISTED_SESSIONS), total: sessions.length };
