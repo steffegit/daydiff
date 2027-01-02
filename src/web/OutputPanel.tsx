@@ -8,6 +8,7 @@ import { Input } from './components/ui/input.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
 import { Tooltip } from './components/ui/tooltip.js';
 import { cn } from './components/ui/utils.js';
+import { CsvPreview } from './CsvPreview.js';
 import { useI18n, type TranslationKey } from './i18n.js';
 import { downloadText, formatCompactDuration } from './time.js';
 
@@ -226,9 +227,9 @@ export function OutputPanel({ state, locale, selectionId, busy, onClose, onChang
                 {report.warnings.map((warning) => <li key={warning}>{warning}</li>)}
               </ul>
             )}
-            {report.format === 'markdown'
-              ? <MarkdownPreview content={report.content} label={t('output.previewAria')} />
-              : <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>}
+            {report.format === 'markdown' && <MarkdownPreview content={report.content} label={t('output.previewAria')} />}
+            {report.format === 'csv' && <CsvPreview content={report.content} title={audienceLabel(report.audience)} />}
+            {report.format === 'json' && <pre className="report-preview" tabIndex={0} aria-label={t('output.previewAria')}>{report.content}</pre>}
           </div>
         ) : (
           <div className="empty-state preview-empty flex flex-col items-center px-6 py-14 text-center">

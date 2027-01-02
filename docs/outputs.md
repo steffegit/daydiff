@@ -24,6 +24,7 @@ work_date,entity,project,cost_center,activity_id,issue,description,confirmed_sec
 - Every row starts as `PENDING_REVIEW` with a blank `approved_treatment`. The suggestion comes from the versioned policy; a person approves it.
 - Costs use exact decimal arithmetic. Missing rates are reported, not guessed, and each currency is totalled separately.
 - `--excel` adds a UTF-8 BOM. User text that looks like a spreadsheet formula gets a leading apostrophe.
+- In the app, CSV output opens as a table. **Raw** shows the file as it will be saved, and **Expand** opens the table at full width. Copy and Save file always use the raw CSV.
 
 ## Worked example: the synthetic demo
 

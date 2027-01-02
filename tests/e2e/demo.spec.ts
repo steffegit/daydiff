@@ -152,6 +152,21 @@ test('synthetic demo review journey: select, edit, localize, draft, split alloca
   // Finance CSV: three pending rows, blank approved treatment, no personal data.
   await chooseAudience(page, 'Finance allocation');
   await generate(page);
+  // CSV opens as a table; the raw file is one click away.
+  const csv = page.locator('.csv-preview');
+  const table = csv.getByRole('table', { name: 'Output as a table' });
+  await expect(table.getByRole('columnheader')).toHaveCount(19);
+  await expect(table.getByRole('columnheader').first()).toHaveText('Work date');
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await expect(table.locator('tbody tr').filter({ hasText: 'APP-42' })).toContainText('PENDING_REVIEW');
+  await expect(csv.locator('.csv-summary')).toHaveText('3 rows, 19 columns');
+  await expect(csv).not.toContainText('Personal planning');
+  await csv.getByRole('button', { name: 'Expand' }).click();
+  const tableDialog = page.getByRole('dialog', { name: 'Finance allocation' });
+  await expect(tableDialog.locator('tbody tr')).toHaveCount(3);
+  await tableDialog.getByRole('button', { name: 'Close' }).click();
+  await expect(tableDialog).toBeHidden();
+  await csv.getByRole('tab', { name: 'Raw' }).click();
   await expect(preview).toContainText('work_date,entity,project,cost_center,activity_id,issue,description');
   await expect(preview).toContainText('PENDING_REVIEW,,RON,');
   await expect(preview).not.toContainText('Personal planning');
@@ -306,7 +321,7 @@ test('removing the project policy from the UI unclassifies all time without chan
   await closeSettings(page);
   await chooseAudience(page, 'Finance allocation');
   await generate(page, /^(Generate preview|Regenerate|Generate Finance allocation)$/);
-  const preview = page.locator('.report-preview');
+  const preview = page.locator('.csv-preview');
   await expect(preview).toContainText('UNCLASSIFIED');
   await expect(preview).not.toContainText('CAPEX_CANDIDATE');
   await expect(preview).not.toContainText('OPEX_CANDIDATE');
