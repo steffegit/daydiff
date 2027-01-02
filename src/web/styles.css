@@ -288,9 +288,11 @@ details[data-disclosure][open] > summary .disclosure-chevron { transform: rotate
 
 .report-doc.report-preview { white-space: normal; font-size: 13px; font-family: var(--font-sans); }
 
-/* Leave room for the macOS traffic lights only inside the desktop app. */
+/* Leave room for the macOS traffic lights only inside the desktop app. They start 18px in
+   (trafficLightPosition in src/desktop/main.ts) and end near 78px on macOS 26, whose buttons are
+   larger than before; 96px keeps a clear gap after the green button on every version. */
 .traffic-pad { padding-left: 12px; }
-html[data-shell="mac-desktop"] .traffic-pad { padding-left: 78px; }
+html[data-shell="mac-desktop"] .traffic-pad { padding-left: 96px; }
 
 @keyframes dd-slide-in-left { from { transform: translateX(-12px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes dd-slide-in-right { from { transform: translateX(12px); opacity: 0; } to { transform: none; opacity: 1; } }
