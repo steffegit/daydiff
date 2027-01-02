@@ -2,11 +2,12 @@ import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   SCHEMA_VERSION,
-  type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Client, type Evidence,
+  type Activity, type ActivityStatus, type Allocation, type Audience, type Billability, type Client, type DaySummary, type Evidence,
   type GlobalSettings, type ImportResult, type ListResponse, type Locale, type OutputFormat, type Profile, type ProfileKind, type Project,
   type DaySummaryResponse, type ProviderCatalogResponse, type ProviderId, type ProviderImportResult, type ProviderPreview,
   type ProviderStatus, type ReportResult, type ReviewExclusion, type ReviewExclusionKind, type ReviewState,
   type Source, type SourceType, type TimeEntry, type TimeSummary, type WorklogDraft, type WorkMode,
+  AgentCliId, AiSuggestion,
 } from '../contracts.js';
 import { openDatabase, type Sqlite } from '../db/database.js';
 import { compactDatabase, databaseStorageStats, optimizeDatabase, type StorageStats } from '../db/storage.js';
@@ -15,8 +16,11 @@ import { emptyCoverage, Repository } from '../index/repository.js';
 import { importIssueCatalog } from '../issues/catalog.js';
 import { validatePolicy } from '../allocation/policy.js';
 import { listAllocationsDetailed, splitAllocation, syncAllocations, type AllocationLine } from '../allocation/service.js';
-import { buildWorklogDrafts, finalizeDaily, generateReport, selectionActivities } from '../reports/service.js';
+import { buildWorklogDrafts, finalizeDaily, generateReport, selectionActivities, titleOf } from '../reports/service.js';
+import { buildMonthlyReport, monthBounds, type MonthlyReport } from '../reports/monthly.js';
 import { summarizeTime } from '../time/engine.js';
+import { computeNeeds } from './needs.js';
+import { WorkRules } from './rules.js';
 import { getAdapter } from '../sources/registry.js';
 import { activityExcludedByRules, evidenceExcludedByRules, isExclusionKind } from '../providers/exclusions.js';
 import {
@@ -418,6 +422,10 @@ export class DaydiffService {
     for (const key of allowed) if (key in changes) clean[key] = changes[key];
     if (typeof clean.title === 'string' && !clean.title.trim()) throw new Error('Activity title cannot be empty');
     const updated = this.repo.updateActivity(activityId, clean);
+    // A project chosen by hand counts toward a rule suggestion for the folder it came from.
+    if (('projectId' in clean || 'project' in clean) && updated.projectId && updated.projectId !== activity.projectId) {
+      new WorkRules(this.repo).recordProjectChange(profileId, updated);
+    }
     this.recomputeOverlaps(profileId);
     syncAllocations(this.repo, profileId);
     return updated;
@@ -517,8 +525,11 @@ export class DaydiffService {
     const eligibleSelected = new Set([...selectedSet].filter((id) => !excludedSet.has(id)));
     const windowStartDate = localDate(window.start, profile.timezone);
     const windowEndDate = localDate(new Date(new Date(window.end).getTime() - 1).toISOString(), profile.timezone);
+    const issueTitles = new Map((this.repo.db.prepare("SELECT key, summary FROM issue_catalog WHERE profile_id=? AND summary<>''").all(profileId) as Array<{ key: string; summary: string }>)
+      .map((row) => [row.key, row.summary]));
     const activities = matchingActivities.map((activity) => ({
       ...activity,
+      issueTitle: activity.issue ? issueTitles.get(activity.issue) ?? null : null,
       timeEntries: activity.timeEntries.filter((entry) => entry.workDate >= windowStartDate && entry.workDate <= windowEndDate),
     }));
     const included = activities.filter((activity) =>
@@ -541,12 +552,19 @@ export class DaydiffService {
     if (timeSummary.unresolvedOverlapSeconds > 0) warnings.push(`${timeSummary.unresolvedOverlapSeconds} seconds overlap and require assignment before submission.`);
     if (timeSummary.durationOnly) warnings.push('Duration-only entries cannot be checked for overlap.');
     const unmatched = included.filter((activity) => !activity.issue && activity.timeEntries.some((entry) => (entry.confirmedSeconds ?? 0) > 0)).length;
-    const checkpoint = profile.checkpoint;
-    const missedItems = checkpoint
-      ? allEvidence.filter((evidence) => new Date(evidence.timestamp).getTime() < new Date(checkpoint).getTime() && new Date(evidence.createdAt).getTime() > new Date(checkpoint).getTime())
-        .filter((evidence) => !filter.client && !filter.project || matchingEvidenceIds.has(evidence.id))
-      : [];
+    // Items that reached this day after it was confirmed: shown, but not part of the confirmed output.
+    const finalized = this.repo.db.prepare('SELECT MAX(finalized_at) AS at FROM reports WHERE profile_id=? AND window_start=? AND window_end=? AND finalized_at IS NOT NULL')
+      .get(profileId, window.start, window.end) as { at: string | null } | undefined;
+    const finalizedAt = finalized?.at ? new Date(finalized.at).getTime() : null;
+    const missedItems = finalizedAt === null ? [] : threads.filter((evidence) => !excludedSet.has(evidence.id) && new Date(evidence.createdAt).getTime() > finalizedAt);
     const missingEvidence = included.filter((activity) => activity.evidence.length === 0 && !activity.confidenceReason.startsWith('Manually added')).length;
+    const activityByEvidence = new Map<string, Activity>();
+    for (const activity of activities) for (const evidence of activity.evidence) if (!activityByEvidence.has(evidence.id)) activityByEvidence.set(evidence.id, activity);
+    const dismissedNeeds = this.dismissedNeeds(profileId);
+    const ai = this.aiSuggestions(profileId);
+    const rules = new WorkRules(this.repo).suggestions(profileId);
+    const needs = computeNeeds({ included, threads, sources, selectedSet: eligibleSelected, excludedIds: excludedSet, activityByEvidence, ai, rules })
+      .filter((need) => !dismissedNeeds.has(need.id));
     return {
       schemaVersion: SCHEMA_VERSION, profile, window, sources, threads, activities, clients, projects,
       filters: { clientId: filter.client?.id ?? null, projectId: filter.project?.id ?? null },
@@ -558,7 +576,46 @@ export class DaydiffService {
         selectedThreads: selection.evidenceIds.length, includedActivities: included.length,
         unmatchedIssues: unmatched, missingEvidence,
       },
+      includedActivityIds: included.map((activity) => activity.id),
+      needs,
     };
+  }
+
+  /** Undo "Confirm day" for one local date: the day shows as not reviewed again. Confirmed times stay. */
+  reopenDay(profileId: string, date: string): { reopened: number } {
+    const profile = this.repo.requireProfile(profileId);
+    const rows = this.repo.db.prepare('SELECT id,window_start FROM reports WHERE profile_id=? AND finalized_at IS NOT NULL').all(profileId) as Array<{ id: string; window_start: string }>;
+    const ids = rows.filter((row) => localDate(row.window_start, profile.timezone) === date).map((row) => row.id);
+    const clear = this.repo.db.prepare('UPDATE reports SET finalized_at=NULL WHERE id=?');
+    this.repo.db.transaction(() => { for (const id of ids) clear.run(id); })();
+    if (ids.length > 0) this.repo.audit(profileId, 'profile', profileId, 'reopened_day', date, null, 'User reopened a confirmed day');
+    return { reopened: ids.length };
+  }
+
+  /**
+   * One click to finish a day: confirm every proposed time of the included work as proposed
+   * (keeping its start), then mark the day reviewed. Jira worklogs are untouched; approving them
+   * stays a separate, explicit step.
+   */
+  confirmDay(profileId: string, selectionId: string): { profile: Profile; confirmedEntries: number } {
+    const selection = this.repo.requireSelection(selectionId, profileId);
+    const state = this.state(profileId, { selectionId: selection.id });
+    const included = new Set(state.includedActivityIds);
+    let confirmedEntries = 0;
+    for (const activity of state.activities) {
+      if (!included.has(activity.id)) continue;
+      for (const entry of activity.timeEntries) {
+        if (entry.confirmedSeconds !== null || !entry.proposedSeconds || entry.proposedSeconds <= 0) continue;
+        this.confirmTime(profileId, activity.id, {
+          entryId: entry.id, workDate: entry.workDate, confirmedSeconds: entry.proposedSeconds,
+          startAt: entry.startAt, billability: entry.billability,
+        });
+        confirmedEntries += 1;
+      }
+    }
+    if (confirmedEntries > 0) this.repo.audit(profileId, 'selection', selection.id, 'confirmed_day', null, { confirmedEntries }, 'User confirmed the day: proposed times accepted as proposed');
+    const profile = this.finalize(profileId, selection.id);
+    return { profile, confirmedEntries };
   }
 
   /**
@@ -573,36 +630,130 @@ export class DaydiffService {
     if (from > to) throw new Error('from must be on or before to');
     const dates: string[] = [];
     for (let date = from; date <= to && dates.length < 400; date = addDays(date, 1)) dates.push(date);
-    const evidenceCounts = new Map<string, number>();
-    for (const evidence of this.repo.listEvidence(profileId)) {
-      const date = localDate(evidence.timestamp, profile.timezone);
-      if (date >= from && date <= to) evidenceCounts.set(date, (evidenceCounts.get(date) ?? 0) + 1);
-    }
+    const inRange = (date: string): boolean => date >= from && date <= to;
+
+    const sources = this.repo.listSources(profileId);
+    const allEvidence = this.repo.listEvidence(profileId);
+    const allActivities = this.repo.listActivities(profileId);
     const exclusions = this.repo.listReviewExclusions(profileId);
+    const pinned = new Set(computePinnedEvidenceIds({ sources, exclusions, evidence: allEvidence, activities: allActivities }));
+    const colors = new Map(this.repo.listProjects(profileId).map((project) => [project.id, project.color]));
+    const dismissed = this.dismissedNeeds(profileId);
+    const ai = this.aiSuggestions(profileId);
+    const rules = new WorkRules(this.repo).suggestions(profileId);
+
+    const evidenceByDate = new Map<string, Evidence[]>();
+    for (const evidence of allEvidence) {
+      if (evidence.deleted) continue;
+      const date = localDate(evidence.timestamp, profile.timezone);
+      if (inRange(date)) evidenceByDate.set(date, [...(evidenceByDate.get(date) ?? []), evidence]);
+    }
+
     const confirmed = new Map<string, number>();
-    for (const activity of this.repo.listActivities(profileId)) {
-      if (activity.excluded || activity.private || activityExcludedByRules(activity, exclusions)) continue;
+    const projects = new Map<string, Map<string, { name: string | null; color: string | null; seconds: number }>>();
+    const tasks = new Map<string, Map<string, { title: string; seconds: number }>>();
+    const counted = allActivities.filter((activity) => !activity.excluded && !activity.private && !activityExcludedByRules(activity, exclusions));
+    for (const activity of counted) {
       for (const entry of activity.timeEntries) {
-        if (entry.workDate < from || entry.workDate > to || !entry.confirmedSeconds) continue;
+        if (!inRange(entry.workDate) || !entry.confirmedSeconds) continue;
         confirmed.set(entry.workDate, (confirmed.get(entry.workDate) ?? 0) + entry.confirmedSeconds);
+        const byProject = projects.get(entry.workDate) ?? new Map();
+        const key = activity.project ?? '';
+        const current = byProject.get(key) ?? { name: activity.project, color: activity.projectId ? colors.get(activity.projectId) ?? null : null, seconds: 0 };
+        current.seconds += entry.confirmedSeconds;
+        byProject.set(key, current);
+        projects.set(entry.workDate, byProject);
+        const byTask = tasks.get(entry.workDate) ?? new Map();
+        const task = byTask.get(activity.id) ?? { title: activity.title, seconds: 0 };
+        task.seconds += entry.confirmedSeconds;
+        byTask.set(activity.id, task);
+        tasks.set(entry.workDate, byTask);
       }
     }
+
+    // Open questions per day, with the day's default selection (everything that is not pinned).
+    const needs = new Map<string, number>();
+    for (const [date, threads] of evidenceByDate) {
+      const threadIds = new Set(threads.map((evidence) => evidence.id));
+      const included = counted
+        .filter((activity) => activity.evidence.some((evidence) => threadIds.has(evidence.id) && !pinned.has(evidence.id)))
+        .map((activity) => ({ ...activity, timeEntries: activity.timeEntries.filter((entry) => entry.workDate === date) }));
+      const selected = new Set([...threadIds].filter((id) => !pinned.has(id)));
+      const activityByEvidence = new Map<string, Activity>();
+      for (const activity of allActivities) for (const evidence of activity.evidence) if (!activityByEvidence.has(evidence.id)) activityByEvidence.set(evidence.id, activity);
+      const open = computeNeeds({ included, threads, sources, selectedSet: selected, excludedIds: pinned, activityByEvidence, ai, rules })
+        .filter((need) => !dismissed.has(need.id));
+      if (open.length > 0) needs.set(date, open.length);
+    }
+
+    const jira = new Map<string, Set<string>>();
+    const deliveryRows = this.repo.db.prepare("SELECT work_date,state FROM jira_deliveries WHERE profile_id=? AND work_date>=? AND work_date<=? AND state NOT IN ('REJECTED','SUPERSEDED','FAILED')")
+      .all(profileId, from, to) as Array<{ work_date: string; state: string }>;
+    for (const row of deliveryRows) jira.set(row.work_date, (jira.get(row.work_date) ?? new Set()).add(row.state));
+    const jiraState = (date: string): DaySummary['jira'] => {
+      const states = jira.get(date);
+      if (!states || states.size === 0) return 'none';
+      if (states.has('DRAFT')) return 'draft';
+      if ([...states].some((state) => state !== 'SUBMITTED')) return 'waiting';
+      return 'logged';
+    };
+
     const reviewed = new Set<string>();
     const rows = this.repo.db.prepare('SELECT window_start FROM reports WHERE profile_id=? AND finalized_at IS NOT NULL').all(profileId) as Array<{ window_start: string }>;
     for (const row of rows) reviewed.add(localDate(row.window_start, profile.timezone));
-    const days = dates.map((date) => {
+    const days: DaySummary[] = dates.map((date) => {
       const [year, month, day] = date.split('-').map(Number) as [number, number, number];
       const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+      const isReviewed = reviewed.has(date);
       return {
         date,
-        evidenceCount: evidenceCounts.get(date) ?? 0,
+        evidenceCount: evidenceByDate.get(date)?.length ?? 0,
         confirmedSeconds: confirmed.get(date) ?? 0,
-        reviewed: reviewed.has(date),
+        reviewed: isReviewed,
         holiday: profile.holidays.includes(date),
         workingDay: profile.workingDays.includes(weekday) && !profile.holidays.includes(date),
+        projects: [...(projects.get(date)?.values() ?? [])].sort((a, b) => b.seconds - a.seconds),
+        tasks: [...(tasks.get(date)?.values() ?? [])].sort((a, b) => b.seconds - a.seconds).slice(0, 5),
+        needs: isReviewed ? 0 : needs.get(date) ?? 0,
+        jira: jiraState(date),
       };
     });
     return { schemaVersion: SCHEMA_VERSION, profileId, today, days };
+  }
+
+  /** Ids of "Needs you" items the user skipped. */
+  /** Stored agent proposals, shown only while AI suggestions are turned on. */
+  aiSuggestions(profileId: string): Map<string, AiSuggestion> {
+    if (!this.repo.getGlobalSettings().preferences.suggestionsEnabled) return new Map();
+    const rows = this.repo.db.prepare('SELECT activity_id,issue,title,reason,agent,created_at FROM ai_suggestions WHERE profile_id=?').all(profileId) as Array<{
+      activity_id: string; issue: string | null; title: string | null; reason: string | null; agent: AgentCliId; created_at: string;
+    }>;
+    return new Map(rows.map((row) => [row.activity_id, {
+      activityId: row.activity_id, issue: row.issue, title: row.title, reason: row.reason, agent: row.agent, createdAt: row.created_at,
+    }]));
+  }
+
+  saveAiSuggestions(profileId: string, suggestions: Array<Omit<AiSuggestion, 'createdAt'>>): void {
+    const now = this.repo.clock();
+    const statement = this.repo.db.prepare(`INSERT INTO ai_suggestions(profile_id,activity_id,issue,title,reason,agent,created_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(profile_id,activity_id) DO UPDATE SET issue=excluded.issue,title=excluded.title,reason=excluded.reason,agent=excluded.agent,created_at=excluded.created_at`);
+    this.repo.db.transaction(() => {
+      for (const item of suggestions) statement.run(profileId, item.activityId, item.issue, item.title, item.reason, item.agent, now);
+    })();
+  }
+
+  dismissedNeeds(profileId: string): Set<string> {
+    const rows = this.repo.db.prepare('SELECT need_id FROM need_dismissals WHERE profile_id=?').all(profileId) as Array<{ need_id: string }>;
+    return new Set(rows.map((row) => row.need_id));
+  }
+
+  /** Skip a "Needs you" item for good (it does not come back for the same question). */
+  dismissNeed(profileId: string, needId: string): { dismissed: string } {
+    this.repo.requireProfile(profileId);
+    const id = needId.trim();
+    if (!id || id.length > 300) throw new Error('needId is required');
+    this.repo.db.prepare('INSERT OR IGNORE INTO need_dismissals(profile_id,need_id,created_at) VALUES (?,?,?)').run(profileId, id, this.repo.clock());
+    return { dismissed: id };
   }
 
   createSelection(profileId: string, input: { evidenceIds: string[]; evidenceParts?: Record<string, string[]>; start?: string; end?: string; now?: string }): { selectionId: string } {
@@ -651,6 +802,7 @@ export class DaydiffService {
       selectionId: input.selectionId, audience: input.audience,
       locale: input.locale ?? profile.locale, format: input.format ?? (input.audience === 'allocation' ? 'csv' : input.audience === 'worklog' ? 'json' : 'markdown'),
       excel: input.excel, clientId: filter.client?.id ?? null, projectId: filter.project?.id ?? null,
+      person: this.repo.getGlobalSettings().preferences,
     });
   }
 
@@ -684,6 +836,37 @@ export class DaydiffService {
 
   purge(profileId: string): void { this.repo.purgeProfile(profileId); }
 
+  /**
+   * Picks up new sessions from the agent histories and repositories already connected. File imports
+   * (CSV, text) were one-off uploads, so they are left alone. A failing source is recorded on the source
+   * and does not stop the others.
+   */
+  refreshSources(profileId: string): { sources: number; imported: number; failed: number } {
+    this.repo.requireProfile(profileId);
+    const sources = this.repo.listSources(profileId).filter((source) => source.enabled && LIVE_SOURCE_TYPES.has(source.type));
+    let imported = 0;
+    let failed = 0;
+    for (const source of sources) {
+      try { imported += this.import(profileId, source.type, source.locator, { consent: true, hidden: source.hidden }).imported; }
+      catch { failed += 1; }
+    }
+    return { sources: sources.length, imported, failed };
+  }
+
+  /** Confirmed time for a calendar month, for the company report (PDF) and its preview. */
+  monthlyReport(profileId: string, month: string, locale?: Locale): MonthlyReport {
+    const profile = this.repo.requireProfile(profileId);
+    const { from, to } = monthBounds(month);
+    const chosen = locale ?? profile.locale;
+    const preferences = this.repo.getGlobalSettings().preferences;
+    return buildMonthlyReport({
+      profile, month, locale: chosen, person: preferences.timesheetName || profile.name, generatedAt: this.repo.clock(),
+      activities: this.repo.listActivities(profileId), days: this.daySummaries(profileId, from, to).days,
+      projectColors: new Map(this.repo.listProjects(profileId).map((project) => [project.id, project.color])),
+      title: (activity) => titleOf(activity, chosen, profile.noDiacritics),
+    });
+  }
+
   rebuildIndex(profileId: string): { sources: number; imported: number } {
     const profile = this.repo.requireProfile(profileId);
     const sources = this.repo.listSources(profileId);
@@ -701,6 +884,8 @@ export class DaydiffService {
     return { sources: sources.length, imported };
   }
 }
+
+const LIVE_SOURCE_TYPES = new Set<SourceType>(['claude-code', 'codex', 'opencode', 'github-copilot', 'pi', 'cursor', 'gemini-cli', 'aider', 'zed', 'git', 'calendar-ics']);
 
 export function yesterdayDate(profile: Profile, now: string): string { return addDays(localDate(now, profile.timezone), -1); }
 export function previousWorkDate(profile: Profile, now: string): string { return previousWorkingDay(localDate(now, profile.timezone), profile.workingDays, profile.holidays); }

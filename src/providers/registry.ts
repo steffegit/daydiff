@@ -129,22 +129,27 @@ const definitions: ProviderDefinition[] = [
     id: 'cursor',
     label: 'Cursor',
     brandIconKey: 'cursor',
-    description: 'Cursor editor and agent history. Detection only: local history format is not parsed yet.',
+    description: 'Cursor editor chats and agent runs from its local state database.',
     cloudChatsAccessible: false,
     reader: {
-      status: 'detection-only',
-      sourceType: null,
-      parserVersion: null,
-      summary: 'Availability check only. Cursor project history and cloud chats are not read.',
-      whatWouldBeRead: 'Only whether the local Cursor data directory exists. No history, credentials or cloud chats are accessed.',
+      status: 'local-adapter',
+      sourceType: 'cursor',
+      parserVersion: 'cursor-vscdb-1.0',
+      summary: `${LOCAL_ADAPTER_SUMMARY} Opens Cursor's state.vscdb in read-only mode and reads chat messages into redacted threads.`,
+      whatWouldBeRead: 'Chat entries in Cursor\'s global state.vscdb (chat name, message text, message times). Settings, credentials and cloud agents are not read.',
       manualImport: 'Copy or export the conversation as a UTF-8 Markdown/text note or activity CSV, then import it from Sources.',
     },
-    candidates: ({ home, env }) => {
-      const base = env.CURSOR_DATA_DIR?.trim() ? expandHomePath(env.CURSOR_DATA_DIR, home) : join(home, '.cursor');
-      return uniqueCandidates([
-        { id: 'projects', label: 'Cursor project history', path: join(base, 'projects'), kind: 'directory' },
-        { id: 'data', label: 'Cursor data directory', path: base, kind: 'directory' },
-      ]);
+    candidates: ({ home, env, platform }) => {
+      const appData = platform === 'win32'
+        ? join(env.APPDATA?.trim() || join(home, 'AppData', 'Roaming'), 'Cursor')
+        : platform === 'darwin' ? join(home, 'Library', 'Application Support', 'Cursor') : join(home, '.config', 'Cursor');
+      const candidates: ProviderCandidateDefinition[] = [
+        { id: 'state', label: 'Cursor chat database', path: join(appData, 'User', 'globalStorage', 'state.vscdb'), kind: 'file' },
+      ];
+      if (env.CURSOR_DATA_DIR?.trim()) {
+        candidates.unshift({ id: 'state-env', label: 'Cursor chat database (CURSOR_DATA_DIR)', path: join(expandHomePath(env.CURSOR_DATA_DIR, home), 'User', 'globalStorage', 'state.vscdb'), kind: 'file' });
+      }
+      return uniqueCandidates(candidates);
     },
   },
   {
@@ -212,27 +217,45 @@ const definitions: ProviderDefinition[] = [
   },
   {
     id: 'antigravity',
-    label: 'Antigravity / Gemini',
+    label: 'Antigravity',
     brandIconKey: 'antigravity',
-    description: 'Google Antigravity and Gemini CLI local history. Detection only: local format is not parsed yet.',
+    description: 'Google Antigravity local history. Detection only: local format is not parsed yet.',
     cloudChatsAccessible: false,
     reader: {
       status: 'detection-only',
       sourceType: null,
       parserVersion: null,
-      summary: 'Availability check only. Antigravity and Gemini local or cloud conversations are not read.',
-      whatWouldBeRead: 'Only whether a local Antigravity or Gemini data directory exists. No conversation content is accessed.',
+      summary: 'Availability check only. Antigravity local or cloud conversations are not read.',
+      whatWouldBeRead: 'Only whether a local Antigravity data directory exists. No conversation content is accessed.',
       manualImport: 'Copy or export the conversation as a UTF-8 Markdown/text note or activity CSV, then import it from Sources.',
     },
     candidates: ({ home, platform }) => {
       const candidates: ProviderCandidateDefinition[] = [
-        { id: 'gemini', label: 'Gemini CLI data', path: join(home, '.gemini'), kind: 'directory' },
         { id: 'antigravity', label: 'Antigravity data', path: join(home, '.antigravity'), kind: 'directory' },
       ];
       if (platform === 'darwin') {
         candidates.push({ id: 'antigravity-app', label: 'Antigravity application support', path: join(home, 'Library', 'Application Support', 'Antigravity'), kind: 'directory' });
       }
       return uniqueCandidates(candidates);
+    },
+  },
+  {
+    id: 'gemini-cli',
+    label: 'Gemini CLI',
+    brandIconKey: 'gemini-cli',
+    description: 'Google Gemini CLI local chat files.',
+    cloudChatsAccessible: false,
+    reader: {
+      status: 'local-adapter',
+      sourceType: 'gemini-cli',
+      parserVersion: 'gemini-chats-1.0',
+      summary: `${LOCAL_ADAPTER_SUMMARY} Parses Gemini CLI chat files (and the older prompt log) into redacted threads.`,
+      whatWouldBeRead: 'Local session-*.json/.jsonl chat files and logs.json under the Gemini CLI tmp folder (message text, session ID, timestamps). Settings and credentials are not read.',
+      manualImport: 'Export or paste a Gemini CLI conversation as a UTF-8 text/Markdown note or activity CSV and import it from Sources.',
+    },
+    candidates: ({ home, env }) => {
+      const base = env.GEMINI_CLI_HOME?.trim() ? join(expandHomePath(env.GEMINI_CLI_HOME, home), '.gemini') : join(home, '.gemini');
+      return [{ id: 'tmp', label: 'Gemini CLI chats', path: join(base, 'tmp'), kind: 'directory' }];
     },
   },
   {
@@ -277,6 +300,73 @@ const definitions: ProviderDefinition[] = [
       const sessionDir = env.PI_CODING_AGENT_SESSION_DIR?.trim() ? expandHomePath(env.PI_CODING_AGENT_SESSION_DIR, home) : join(agentDir, 'sessions');
       return [{ id: 'sessions', label: 'Pi agent sessions', path: sessionDir, kind: 'directory' }];
     },
+  },
+  {
+    id: 'aider',
+    label: 'Aider',
+    brandIconKey: 'aider',
+    description: 'Aider chat history files kept in each repository it ran in.',
+    cloudChatsAccessible: false,
+    reader: {
+      status: 'local-adapter',
+      sourceType: 'aider',
+      parserVersion: 'aider-history-1.0',
+      summary: `${LOCAL_ADAPTER_SUMMARY} Looks for .aider.chat.history.md files in your code folder and reads them into redacted threads.`,
+      whatWouldBeRead: 'Only files named .aider.chat.history.md, up to four folders deep in the chosen code folder (prompts, answers, session start times). Other files are not opened.',
+      manualImport: 'Import a .aider.chat.history.md file as a text note from Sources.',
+    },
+    candidates: ({ home, env }) => {
+      const folders = ['Developer', 'Projects', 'projects', 'Code', 'code', 'src', 'repos', 'work', 'dev'];
+      const candidates: ProviderCandidateDefinition[] = folders.map((folder) => ({
+        id: `code-${folder.toLowerCase()}`, label: `Code folder (~/${folder})`, path: join(home, folder), kind: 'directory' as const,
+      }));
+      if (env.AIDER_CHAT_HISTORY_FILE?.trim()) {
+        candidates.unshift({ id: 'history-env', label: 'Aider history (AIDER_CHAT_HISTORY_FILE)', path: expandHomePath(env.AIDER_CHAT_HISTORY_FILE, home), kind: 'file' });
+      }
+      return uniqueCandidates(candidates);
+    },
+  },
+  {
+    id: 'zed',
+    label: 'Zed',
+    brandIconKey: 'zed',
+    description: 'Zed editor agent threads from its local threads database.',
+    cloudChatsAccessible: false,
+    reader: {
+      status: 'local-adapter',
+      sourceType: 'zed',
+      parserVersion: 'zed-threads-1.0',
+      summary: `${LOCAL_ADAPTER_SUMMARY} Opens Zed's threads.db in read-only mode and reads agent threads into redacted threads. Zed does not save a time for each message, so times come from when a thread started and last changed.`,
+      whatWouldBeRead: 'Zed\'s threads/threads.db (thread title, message text, when the thread started and last changed). Settings and credentials are not read.',
+      manualImport: 'Copy a Zed thread into a UTF-8 Markdown/text note and import it from Sources.',
+    },
+    candidates: ({ home, env, platform }) => {
+      const dataHome = env.XDG_DATA_HOME?.trim();
+      const base = platform === 'darwin'
+        ? join(home, 'Library', 'Application Support', 'Zed')
+        : platform === 'win32'
+          ? join(env.LOCALAPPDATA?.trim() || join(home, 'AppData', 'Local'), 'Zed')
+          : join(dataHome && isAbsolute(dataHome) ? dataHome : join(home, '.local', 'share'), 'zed');
+      return [{ id: 'threads', label: 'Zed threads', path: join(base, 'threads'), kind: 'directory' }];
+    },
+  },
+  {
+    id: 'windsurf',
+    label: 'Windsurf',
+    brandIconKey: 'windsurf',
+    description: 'Windsurf editor. Detection only: its chat history is stored in an undocumented format.',
+    cloudChatsAccessible: false,
+    reader: {
+      status: 'detection-only',
+      sourceType: null,
+      parserVersion: null,
+      summary: 'Availability check only. Windsurf keeps chats in an undocumented binary format that Daydiff does not open.',
+      whatWouldBeRead: 'Only whether the Windsurf data folder exists. No chat content is accessed.',
+      manualImport: 'Copy or export the conversation as a UTF-8 Markdown/text note or activity CSV, then import it from Sources.',
+    },
+    candidates: ({ home }) => [
+      { id: 'data', label: 'Windsurf data', path: join(home, '.codeium', 'windsurf'), kind: 'directory' },
+    ],
   },
 ];
 

@@ -1,5 +1,5 @@
 import {
-  ArrowRight, Briefcase, Building2, Check, Globe2, Lock, Moon, Plus, ShieldCheck, Sparkles, Sun, Trash2, UserRound,
+  ArrowLeft, ArrowRight, Briefcase, Building2, Check, Globe2, Lock, Moon, Plus, ShieldCheck, Sparkles, Sun, Trash2, UserRound,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { WORK_ROLES, type ProviderId, type ProviderStatus, type WorkMode } from '../contracts.js';
@@ -16,6 +16,7 @@ import { cn } from './components/ui/utils.js';
 import { LOCALES, useI18n, type TranslationKey } from './i18n.js';
 import { LogoMark } from './Icons.js';
 import { ProviderIcon } from './ProviderIcons.js';
+import { QuickStart } from './onboarding/QuickStart.js';
 import type { Theme } from './theme.js';
 
 interface Props {
@@ -53,6 +54,7 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
   const [noDiacritics, setNoDiacritics] = useState(false);
   const [rows, setRows] = useState<SetupRow[]>([{ id: 1, client: '', project: '', role: '' }]);
   const [busy, setBusy] = useState(false);
+  const [manual, setManual] = useState(false);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [selectedProviders, setSelectedProviders] = useState<Set<ProviderId>>(new Set());
 
@@ -176,8 +178,24 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <main className="onboarding mx-auto grid w-full max-w-[1040px] items-start gap-10 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] lg:gap-16 lg:pt-16">
+        {!manual ? (
+          <main className="onboarding-quick flex min-h-full items-start justify-center px-5 pb-16 pt-12 sm:px-8 sm:pt-[12vh]">
+            <QuickStart
+              busy={busy}
+              setBusy={setBusy}
+              onReady={onReady}
+              onError={onError}
+              onManual={() => setManual(true)}
+              onSample={() => { void sample(); }}
+            />
+          </main>
+        ) : (
+        <main className="onboarding animate-rise mx-auto grid w-full max-w-[1040px] items-start gap-10 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] lg:gap-16 lg:pt-16">
           <section className="onboarding-intro lg:sticky lg:top-16" aria-labelledby="onboarding-title">
+            <Button variant="ghost" size="sm" className="onboarding-back -ml-2 mb-4 text-muted-foreground" onClick={() => setManual(false)}>
+              <ArrowLeft />
+              {t('setup.back')}
+            </Button>
             <h1 id="onboarding-title" className="text-balance text-[24px] font-semibold leading-[1.2] tracking-[-0.02em]">
               {t('onboarding.title')}
             </h1>
@@ -451,6 +469,7 @@ export function Onboarding({ onReady, onError, theme, setTheme }: Props) {
             </form>
           </section>
         </main>
+        )}
       </div>
     </div>
   );

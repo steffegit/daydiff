@@ -33,6 +33,12 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Use Xcode 26 for the Liquid Glass icon
+        shell: bash
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          actool --version || echo "actool unavailable; the flat icon is used"
       - name: Build unsigned DMG and ZIP
         run: node scripts/package-desktop.mjs --mac dmg zip --${{ matrix.arch }}
       - name: Smoke-test packaged app

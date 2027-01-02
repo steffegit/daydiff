@@ -1,5 +1,6 @@
 import {
   SCHEMA_VERSION,
+  type AppPreferences,
   type GlobalSettings,
   type GlobalSettingsPatch,
   type Locale,
@@ -16,8 +17,34 @@ export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   retention: { cutoff: null },
   providerDefaults: {},
   clientDefaults: {},
+  preferences: { usualDayMinutes: 480, financeEnabled: false, shortcutsEnabled: true, suggestionsEnabled: false, timesheetName: '', timesheetEmail: '', aiAgent: '' },
   updatedAt: '',
 };
+
+function normalizePreferences(value: unknown, current: AppPreferences): AppPreferences {
+  if (!isPlainObject(value)) throw new Error('preferences must be an object');
+  const next = { ...current };
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'usualDayMinutes') {
+      if (typeof item !== 'number' || !Number.isInteger(item) || item < 60 || item > 960) throw new Error('preferences.usualDayMinutes must be a whole number of minutes between 60 and 960');
+      next.usualDayMinutes = item;
+    } else if (key === 'financeEnabled' || key === 'shortcutsEnabled' || key === 'suggestionsEnabled') {
+      if (typeof item !== 'boolean') throw new Error(`preferences.${key} must be true or false`);
+      next[key] = item;
+    } else if (key === 'timesheetName' || key === 'timesheetEmail') {
+      if (typeof item !== 'string' || item.length > 200) throw new Error(`preferences.${key} must be text of at most 200 characters`);
+      const trimmed = item.trim();
+      if (key === 'timesheetEmail' && trimmed && !/^[^\s@]+@[^\s@]+$/.test(trimmed)) throw new Error('preferences.timesheetEmail must be an email address');
+      next[key] = trimmed;
+    } else if (key === 'aiAgent') {
+      if (item !== '' && item !== 'claude-code' && item !== 'codex') throw new Error('preferences.aiAgent must be claude-code, codex or empty');
+      next.aiAgent = item;
+    } else {
+      throw new Error(`Unknown preference: ${key}`);
+    }
+  }
+  return next;
+}
 
 const LOCALES: readonly Locale[] = ['en', 'ro'];
 const THEMES: readonly ThemePreference[] = ['dark', 'light', 'system'];
@@ -112,7 +139,7 @@ function normalizeRetention(value: unknown, current: RetentionPreferences): Rete
 /** Validates a partial settings update and returns the complete next settings document. */
 export function applyGlobalSettingsPatch(current: GlobalSettings, patch: unknown, now: string): GlobalSettings {
   if (!isPlainObject(patch)) throw new Error('Settings update must be a JSON object');
-  const allowed = new Set(['locale', 'theme', 'timezone', 'retention', 'providerDefaults', 'clientDefaults']);
+  const allowed = new Set(['locale', 'theme', 'timezone', 'retention', 'providerDefaults', 'clientDefaults', 'preferences']);
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw new Error(`Unknown setting: ${key}`);
   }
@@ -128,6 +155,7 @@ export function applyGlobalSettingsPatch(current: GlobalSettings, patch: unknown
     clientDefaults: 'clientDefaults' in patch
       ? assertDefaultsObject(patch.clientDefaults, 'clientDefaults')
       : { ...current.clientDefaults },
+    preferences: 'preferences' in patch ? normalizePreferences(patch.preferences, current.preferences) : { ...current.preferences },
     updatedAt: now,
   };
   return next;
@@ -141,6 +169,7 @@ export function hydrateGlobalSettings(input: {
   retention?: unknown;
   providerDefaults?: unknown;
   clientDefaults?: unknown;
+  preferences?: unknown;
   updatedAt?: unknown;
 }): GlobalSettings {
   let locale: Locale = DEFAULT_GLOBAL_SETTINGS.locale;
@@ -149,6 +178,16 @@ export function hydrateGlobalSettings(input: {
   let retention: RetentionPreferences = { ...DEFAULT_GLOBAL_SETTINGS.retention };
   let providerDefaults: Record<string, unknown> = {};
   let clientDefaults: Record<string, unknown> = {};
+  let preferences: AppPreferences = { ...DEFAULT_GLOBAL_SETTINGS.preferences };
+  try {
+    const parsed = typeof input.preferences === 'string' ? JSON.parse(input.preferences) as unknown : input.preferences;
+    if (isPlainObject(parsed)) {
+      // Keep each valid preference; ignore unknown or broken ones from older or newer versions.
+      for (const [key, value] of Object.entries(parsed)) {
+        try { preferences = normalizePreferences({ [key]: value }, preferences); } catch { /* keep default */ }
+      }
+    }
+  } catch { /* keep default */ }
   try { locale = normalizeLocale(input.locale); } catch { /* keep default */ }
   try { theme = normalizeTheme(input.theme); } catch { /* keep default */ }
   try { timezone = normalizeTimezone(input.timezone); } catch { /* keep default */ }
@@ -172,6 +211,7 @@ export function hydrateGlobalSettings(input: {
     retention,
     providerDefaults,
     clientDefaults,
+    preferences,
     updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : '',
   };
 }

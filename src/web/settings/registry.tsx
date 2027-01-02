@@ -21,6 +21,8 @@ export interface SettingsSectionDef {
   icon: LucideIcon;
   group: SettingsGroup;
   component: ComponentType<SettingsSectionProps>;
+  /** Shown only while this optional feature is on. */
+  requires?: 'finance';
 }
 
 /**
@@ -33,7 +35,7 @@ const sections: SettingsSectionDef[] = [
   { id: 'general', labelKey: 'settings.section.general', icon: Palette, group: 'workspace', component: GeneralSection },
   { id: 'sources', labelKey: 'settings.section.sources', icon: FolderInput, group: 'workspace', component: SourcesSection },
   { id: 'clients', labelKey: 'settings.section.clients', icon: Building2, group: 'workspace', component: ClientsSection },
-  { id: 'policy', labelKey: 'settings.section.policy', icon: ShieldCheck, group: 'workspace', component: PolicySection },
+  { id: 'policy', labelKey: 'settings.section.policy', icon: ShieldCheck, group: 'workspace', component: PolicySection, requires: 'finance' },
   { id: 'providers', labelKey: 'settings.section.providers', icon: Plug, group: 'integrations', component: ProvidersSection },
   { id: 'jira', labelKey: 'settings.section.jira', icon: Ticket, group: 'integrations', component: JiraSection },
   { id: 'storage', labelKey: 'settings.section.storage', icon: Database, group: 'system', component: StorageSection },

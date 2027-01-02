@@ -13,9 +13,11 @@ import { formatLocal } from '../../time.js';
 import { SourceIcon } from '../../shell/SourceIcon.js';
 import { cn } from '../../components/ui/utils.js';
 import { SectionHeader, SettingsGroup, SubHeading } from '../SectionHeader.js';
+import { CalendarFeedsGroup } from './CalendarFeedsGroup.js';
+import { ForgesGroup } from './ForgesGroup.js';
 import type { SettingsSectionProps } from '../types.js';
 
-const IMPORT_TYPES = ['activity-csv', 'calendar-csv', 'text', 'claude-code', 'codex', 'opencode', 'github-copilot', 'pi', 'git', 'issue-catalog'];
+const IMPORT_TYPES = ['activity-csv', 'calendar-csv', 'calendar-ics', 'text', 'claude-code', 'codex', 'opencode', 'github-copilot', 'pi', 'cursor', 'gemini-cli', 'aider', 'zed', 'git', 'issue-catalog'];
 
 export function SourcesSection({ state, onChanged, onError, onToast }: SettingsSectionProps) {
   const { t, locale } = useI18n();
@@ -110,6 +112,9 @@ export function SourcesSection({ state, onChanged, onError, onToast }: SettingsS
             </SettingsGroup>
           )}
       </section>
+
+      <CalendarFeedsGroup profileId={state.profile.id} timezone={state.profile.timezone} onChanged={() => onChanged()} onError={onError} onToast={onToast} />
+      <ForgesGroup profileId={state.profile.id} onChanged={() => onChanged()} onError={onError} onToast={onToast} />
 
       {candidates.length > 0 && (
         <section>

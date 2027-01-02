@@ -297,3 +297,56 @@ html[data-shell="mac-desktop"] .traffic-pad { padding-left: 78px; }
 .animate-fade-in { animation: dd-fade-in 120ms ease-out; }
 .animate-slide-in-left { animation: dd-slide-in-left 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .animate-slide-in-right { animation: dd-slide-in-right 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+/*
+ * Motion that answers an action: what opened, what changed, what left. Short and quiet;
+ * prefers-reduced-motion (above) turns all of it off.
+ */
+@keyframes dd-expand {
+  from { opacity: 0; clip-path: inset(0 0 100% 0); transform: translateY(-3px); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); transform: none; }
+}
+@keyframes dd-flash { from { background-color: var(--brand-soft); } to { background-color: transparent; } }
+@keyframes dd-badge {
+  0% { opacity: 0; transform: scale(0.6); }
+  60% { opacity: 1; transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+@keyframes dd-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes dd-leave { to { opacity: 0; transform: translateX(10px); } }
+@keyframes dd-shake {
+  15%, 85% { transform: translateX(-1px); }
+  30%, 70% { transform: translateX(3px); }
+  45% { transform: translateX(-4px); }
+  60% { transform: translateX(4px); }
+}
+@keyframes dd-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.animate-expand { animation: dd-expand 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-flash { animation: dd-flash 1s ease-out; }
+.animate-badge { animation: dd-badge 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-rise { animation: dd-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.animate-shake { animation: dd-shake 380ms cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+
+.need-row { animation: dd-rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.need-row.is-leaving { animation: dd-leave 150ms ease-in forwards; pointer-events: none; }
+.need-row:nth-child(2) { animation-delay: 30ms; }
+.need-row:nth-child(3) { animation-delay: 60ms; }
+.need-row:nth-child(n + 4) { animation-delay: 90ms; }
+
+.timeline-block {
+  transform-origin: left center;
+  animation: dd-grow-x 280ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transition: left 220ms ease, width 220ms ease, opacity 180ms ease, background-color 180ms ease;
+}
+.activity-card { transition: background-color 150ms ease, opacity 150ms ease; }
+.activity-card.is-left-out { opacity: 0.72; }
+.activity-card.is-left-out:hover { opacity: 1; }
+
+/* Day list: bars grow to their width, the hover card slides in from the row. */
+@keyframes dd-card-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
+.day-bar-fill { transform-origin: left center; animation: dd-grow-x 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transition: width 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.day-bar-fill > i { transition: flex-grow 260ms ease, opacity 180ms ease; }
+.day-card-pop[data-state="delayed-open"], .day-card-pop[data-state="instant-open"] { animation: dd-card-in 140ms ease-out; }
+.day-group:nth-child(2) .day-bar-fill { animation-delay: 30ms; }
+.day-group:nth-child(n + 3) .day-bar-fill { animation-delay: 60ms; }

@@ -1,6 +1,9 @@
 import { createRequire } from 'node:module';
 import type { MenuItemConstructorOptions } from 'electron';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { BrowserWindow as BrowserWindowType } from 'electron';
 import { DaydiffService } from '../app/service.js';
 import { startServer, type RunningServer } from '../web/server.js';
@@ -64,8 +67,33 @@ async function createWindow(): Promise<void> {
   await window.loadURL(running.url);
   if (smoke) {
     const title = await window.webContents.executeJavaScript('document.title') as string;
-    process.stdout.write(`DAYDIFF_DESKTOP_SMOKE_OK title=${JSON.stringify(title)} urlOrigin=${allowedOrigin}\n`);
+    const pdf = await renderPdf('<!DOCTYPE html><html><body><h1>Smoke</h1><img src="https://example.com/x.png"></body></html>');
+    const pdfOk = Buffer.from(pdf.subarray(0, 5)).toString('latin1') === '%PDF-';
+    process.stdout.write(`DAYDIFF_DESKTOP_SMOKE_OK title=${JSON.stringify(title)} urlOrigin=${allowedOrigin} pdf=${pdfOk ? pdf.byteLength : 'invalid'}\n`);
     app.quit();
+  }
+}
+
+/**
+ * Prints a self-contained report page to PDF in a hidden window that cannot run scripts or reach
+ * the network. The page is written to a private temporary file and removed afterwards.
+ */
+async function renderPdf(html: string): Promise<Uint8Array> {
+  const directory = mkdtempSync(join(tmpdir(), 'daydiff-pdf-'));
+  const file = join(directory, 'report.html');
+  const window = new BrowserWindow({
+    show: false, width: 900, height: 1200,
+    // Its own in-memory session, so blocking the network here never touches the main window.
+    webPreferences: { partition: 'daydiff-pdf', sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, spellcheck: false },
+  });
+  try {
+    writeFileSync(file, html, { encoding: 'utf8', mode: 0o600 });
+    window.webContents.session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_details, callback) => callback({ cancel: true }));
+    await window.loadURL(pathToFileURL(file).toString());
+    return await window.webContents.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true, generateDocumentOutline: true });
+  } finally {
+    window.destroy();
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -81,7 +109,7 @@ async function start(): Promise<void> {
   const webRoot = join(appPath, 'dist', 'web');
   const fixturesRoot = join(appPath, 'fixtures', 'demo');
   service = new DaydiffService({ dbPath });
-  running = await startServer({ service, port: 0, webRoot, fixturesRoot });
+  running = await startServer({ service, port: 0, webRoot, fixturesRoot, renderPdf });
   await createWindow();
 }
 

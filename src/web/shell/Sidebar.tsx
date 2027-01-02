@@ -1,13 +1,14 @@
-import { CalendarDays, Check, ChevronDown, List, PanelLeft, Search, Settings } from 'lucide-react';
-import { useMemo } from 'react';
+import { CalendarDays, Check, ChevronDown, FileText, List, PanelLeft, Search, Send, Settings } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import type { DaySummary, Profile } from '../../contracts.js';
 import { Calendar, type CalendarDayMark } from '../components/ui/calendar.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../components/ui/dropdown-menu.js';
-import { Tooltip } from '../components/ui/tooltip.js';
+import { Tooltip, TooltipContent, TooltipRoot, TooltipTrigger } from '../components/ui/tooltip.js';
 import { cn } from '../components/ui/utils.js';
 import { useI18n, type TFunction } from '../i18n.js';
 import { LogoMark } from '../Icons.js';
 import { addCalendarDays, formatCompactDuration, formatFullDateLabel } from '../time.js';
+import { UNASSIGNED_COLOR } from './projectColors.js';
 
 export type DaysView = 'list' | 'month';
 
@@ -25,10 +26,15 @@ interface Props {
   view: DaysView;
   onViewChange: (view: DaysView) => void;
   onMonthView: (year: number, monthIndex: number) => void;
+  /** Opens the month's report for the company (YYYY-MM). */
+  onMonthReport: (month: string) => void;
   timezone: string;
-  sourceStatus: { ready: number; total: number; unreadable: number };
+  /** The user's usual day; bars mark it and the hover card counts time past it. */
+  usualDaySeconds: number;
   onOpenSettings: (trigger?: HTMLElement | null) => void;
   onOpenPalette: () => void;
+  /** Keyboard shortcuts are on; their hints show only then. */
+  shortcuts: boolean;
   onCollapse?: () => void;
   className?: string;
 }
@@ -67,15 +73,100 @@ export function dayMark(day: DaySummary | undefined, t: TFunction, locale: 'en' 
 }
 
 function StatusGlyph({ day }: { day: DaySummary | undefined }) {
-  if (day?.reviewed) return <Check className="size-3.5 text-faint" aria-hidden="true" />;
-  if (day && dayHasWork(day)) return <span className="size-[7px] rounded-full bg-brand" aria-hidden="true" />;
-  return <span className="size-[7px] rounded-full shadow-[inset_0_0_0_1.3px_var(--faint)]" aria-hidden="true" />;
+  if (day?.reviewed) return <Check key="ok" className="status-ok size-3.5 text-brand animate-badge" aria-hidden="true" />;
+  if (day && day.needs > 0) return <span key="need" className="status-need size-[7px] rounded-full bg-warning animate-badge" aria-hidden="true" />;
+  if (day && dayHasWork(day)) return <span key="todo" className="status-todo size-[7px] rounded-full shadow-[inset_0_0_0_1.3px_var(--muted-foreground)]" aria-hidden="true" />;
+  return <span key="none" className="status-none size-[7px] rounded-full opacity-60 shadow-[inset_0_0_0_1.3px_var(--faint)]" aria-hidden="true" />;
+}
+
+/**
+ * The day's confirmed time as a bar on a scale shared by every visible day (at least the usual
+ * day, so long days still fit), with a tick where the usual day ends.
+ */
+function DayBar({ day, scale, usual }: { day: DaySummary; scale: number; usual: number }) {
+  if (day.confirmedSeconds <= 0) return <span aria-hidden="true" />;
+  const width = Math.max(8, Math.min(100, (day.confirmedSeconds / scale) * 100));
+  return (
+    <span className="day-bar relative block h-2" aria-hidden="true">
+      <span className="absolute -top-px h-2.5 w-[1.5px] rounded-[1px] bg-muted-foreground/45" style={{ left: `${(usual / scale) * 100}%` }} />
+      <span className="day-bar-fill absolute left-0 top-0.5 flex h-1 gap-px overflow-hidden rounded-[2px]" style={{ width: `${width}%` }}>
+        {day.projects.map((project) => (
+          <i key={project.name ?? ''} className={cn('block h-full', !day.reviewed && 'opacity-80')} style={{ flexGrow: project.seconds, background: project.color ?? UNASSIGNED_COLOR }} />
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function DayCard({ day, usual }: { day: DaySummary; usual: number }) {
+  const { t, locale } = useI18n();
+  const over = day.confirmedSeconds - usual;
+  const status = day.reviewed ? t('days.cardConfirmed') : day.needs > 0
+    ? (day.needs === 1 ? t('day.needsOne') : t('day.needsMany', { count: day.needs }))
+    : dayHasWork(day) ? t('days.cardNotConfirmed') : t('days.cardNothing');
+  return (
+    <div className="day-card grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+      <div>
+        <div className="flex items-baseline justify-between gap-3 text-[13px] font-semibold text-foreground">
+          <span className="truncate">{formatFullDateLabel(day.date, locale)}</span>
+          {day.confirmedSeconds > 0 && <span className="tabular">{formatCompactDuration(day.confirmedSeconds)}</span>}
+        </div>
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
+          {status}
+          {over > 0 && <> · <span className="text-warning">{t('days.overUsual', { duration: formatCompactDuration(over), usual: formatCompactDuration(usual) })}</span></>}
+        </p>
+      </div>
+      {day.projects.length > 0 && (
+        <>
+          <span className="flex h-1.5 gap-0.5 overflow-hidden rounded-[3px]">
+            {day.projects.map((project) => <i key={project.name ?? ''} className="block h-full" style={{ flexGrow: project.seconds, background: project.color ?? UNASSIGNED_COLOR }} />)}
+          </span>
+          <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
+            {day.projects.map((project) => (
+              <span key={project.name ?? ''} className="inline-flex items-center gap-1.5">
+                <i className="size-[7px] rounded-[2px]" style={{ background: project.color ?? UNASSIGNED_COLOR }} />
+                {project.name ?? t('days.noProject')}
+                <span className="tabular text-faint">{formatCompactDuration(project.seconds)}</span>
+              </span>
+            ))}
+          </span>
+        </>
+      )}
+      {day.tasks.length > 0 && (
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-2">
+          {day.tasks.map((task) => (
+            <li key={task.title} className="flex gap-2 text-[12.5px]">
+              <span className="min-w-0 flex-1 truncate text-secondary-foreground">{task.title}</span>
+              <span className="tabular text-muted-foreground">{formatCompactDuration(task.seconds)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {day.jira !== 'none' && (
+        <p className="flex items-center gap-1.5 border-t border-border pt-2 text-[12px] text-muted-foreground">
+          {day.jira === 'logged' ? <Check className="size-3 text-brand" /> : <Send className="size-3" />}
+          {day.jira === 'logged' ? t('days.jiraLogged') : day.jira === 'waiting' ? t('days.jiraWaiting') : t('days.jiraDraft')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function DayTail({ day }: { day: DaySummary }) {
+  const { t } = useI18n();
+  if (!day.reviewed && day.needs > 0) {
+    return <span key={`n${day.needs}`} className="day-needs animate-badge inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning/15 px-1 text-[10.5px] font-semibold text-warning tabular">{day.needs}</span>;
+  }
+  if (day.jira === 'waiting' || day.jira === 'draft') return <Send className="day-jira size-3 text-faint" aria-label={day.jira === 'waiting' ? t('days.jiraWaiting') : t('days.jiraDraft')} />;
+  if (day.jira === 'logged') return <Check className="day-jira size-3 text-faint" aria-label={t('days.jiraLogged')} />;
+  return null;
 }
 
 export function Sidebar({
-  profiles, profileId, onProfileChange, days, today, selectedDate, onSelectDate, view, onViewChange, onMonthView,
-  timezone, sourceStatus, onOpenSettings, onOpenPalette, onCollapse, className,
+  profiles, profileId, onProfileChange, days, today, selectedDate, onSelectDate, view, onViewChange, onMonthView, onMonthReport,
+  timezone, usualDaySeconds, onOpenSettings, onOpenPalette, shortcuts, onCollapse, className,
 }: Props) {
+  const [shownMonth, setShownMonth] = useState<string | null>(null);
   const { t, locale } = useI18n();
   const profile = profiles.find((item) => item.id === profileId);
   const kindLabel = (kind: Profile['kind']): string => t(kind === 'work' ? 'onboarding.kind.work' : kind === 'client' ? 'onboarding.kind.client' : 'onboarding.kind.personal');
@@ -106,6 +197,7 @@ export function Sidebar({
   }, [days, t, locale]);
 
   const todayWeek = today ? weekStart(today) : null;
+  const barScale = Math.max(usualDaySeconds, ...groups.flatMap((group) => group.items.map((day) => day.confirmedSeconds)));
 
   return (
     <aside className={cn('app-sidebar flex min-h-0 flex-col border-r border-border bg-sidebar', className)} aria-label={t('nav.primary')}>
@@ -148,7 +240,7 @@ export function Sidebar({
         >
           <Search className="size-3.5" />
           <span className="flex-1">{t('palette.open')}</span>
-          <kbd className="rounded border border-border px-1 font-sans text-[11px] leading-4 text-faint">⌘K</kbd>
+          {shortcuts && <kbd className="rounded border border-border px-1 font-sans text-[11px] leading-4 text-faint">⌘K</kbd>}
         </button>
       </div>
 
@@ -186,28 +278,38 @@ export function Sidebar({
                   const selected = day.date === selectedDate;
                   const isToday = day.date === today;
                   return (
-                    <button
-                      key={day.date}
-                      type="button"
-                      data-date={day.date}
-                      aria-current={selected ? 'date' : undefined}
-                      aria-label={dayMark(day, t, locale)?.label ?? formatFullDateLabel(day.date, locale)}
-                      onClick={() => onSelectDate(day.date)}
-                      className={cn(
-                        'day-row mx-2 flex h-[30px] w-[calc(100%-1rem)] items-center gap-2.5 rounded-md px-2 text-left text-muted-foreground hover:bg-accent',
-                        selected && 'is-selected bg-accent text-foreground',
+                    <TooltipRoot key={day.date} delayDuration={450}>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          data-date={day.date}
+                          aria-current={selected ? 'date' : undefined}
+                          aria-label={dayMark(day, t, locale)?.label ?? formatFullDateLabel(day.date, locale)}
+                          onClick={() => onSelectDate(day.date)}
+                          className={cn(
+                            'day-row mx-2 grid h-[30px] w-[calc(100%-1rem)] grid-cols-[14px_74px_minmax(0,1fr)_auto_16px] items-center gap-x-2 rounded-md px-2 text-left text-muted-foreground transition-colors duration-100 hover:bg-accent',
+                            selected && 'is-selected bg-accent text-foreground',
+                          )}
+                        >
+                          <span className="flex items-center justify-center"><StatusGlyph day={day} /></span>
+                          <span className="truncate whitespace-nowrap">{shortDayLabel(day.date, locale)}</span>
+                          <DayBar day={day} scale={barScale} usual={usualDaySeconds} />
+                          {isToday ? <span className="text-[11px] text-faint">{t('days.today')}</span>
+                            : day.holiday ? <span className="text-[11px] text-faint">{t('days.holiday')}</span>
+                              : (
+                                <span className={cn('tabular text-right text-[12px]', selected ? 'text-muted-foreground' : 'text-faint')}>
+                                  {day.confirmedSeconds > 0 ? formatCompactDuration(day.confirmedSeconds) : day.evidenceCount > 0 ? t(day.evidenceCount === 1 ? 'days.itemsOne' : 'days.items', { count: day.evidenceCount }) : '—'}
+                                </span>
+                              )}
+                          <span className="flex items-center justify-center"><DayTail day={day} /></span>
+                        </button>
+                      </TooltipTrigger>
+                      {(dayHasWork(day) || day.reviewed) && (
+                        <TooltipContent side="right" align="start" sideOffset={10} className="day-card-pop w-[288px] px-3.5 py-3">
+                          <DayCard day={day} usual={usualDaySeconds} />
+                        </TooltipContent>
                       )}
-                    >
-                      <span className="flex w-3.5 shrink-0 items-center justify-center"><StatusGlyph day={day} /></span>
-                      <span className="min-w-0 flex-1 truncate">{shortDayLabel(day.date, locale)}</span>
-                      {isToday && <span className="text-[11px] text-faint">{t('days.today')}</span>}
-                      {!isToday && day.holiday && <span className="text-[11px] text-faint">{t('days.holiday')}</span>}
-                      {!isToday && !day.holiday && (
-                        <span className={cn('tabular text-[12px]', selected ? 'text-muted-foreground' : 'text-faint')}>
-                          {day.confirmedSeconds > 0 ? formatCompactDuration(day.confirmedSeconds) : day.evidenceCount > 0 ? t(day.evidenceCount === 1 ? 'days.itemsOne' : 'days.items', { count: day.evidenceCount }) : '—'}
-                        </span>
-                      )}
-                    </button>
+                    </TooltipRoot>
                   );
                 })}
               </div>
@@ -224,9 +326,9 @@ export function Sidebar({
               locale={locale}
               today={today ?? undefined}
               marks={marks}
-              onViewChange={onMonthView}
+              onViewChange={(year, monthIndex) => { setShownMonth(`${year}-${String(monthIndex + 1).padStart(2, '0')}`); onMonthView(year, monthIndex); }}
             />
-            <MonthSummary days={days} selectedDate={selectedDate} />
+            <MonthSummary days={days} month={shownMonth ?? selectedDate.slice(0, 7)} onReport={onMonthReport} />
           </div>
         )}
       </nav>
@@ -239,27 +341,15 @@ export function Sidebar({
         >
           <Settings className="size-4" />
           <span className="flex-1">{t('nav.settings')}</span>
-          <kbd className="font-sans text-[11px] text-faint">⌘,</kbd>
-        </button>
-        <button
-          type="button"
-          onClick={(event) => onOpenSettings(event.currentTarget)}
-          className="source-status flex w-full items-center gap-2 px-2 pb-0.5 pt-1.5 text-left text-[12px] text-faint hover:text-muted-foreground"
-          aria-label={t('source.status')}
-        >
-          <span className={cn('size-1.5 rounded-full', sourceStatus.unreadable > 0 ? 'bg-warning' : 'bg-brand')} aria-hidden="true" />
-          {sourceStatus.unreadable > 0
-            ? t('source.unreadable', { count: sourceStatus.unreadable })
-            : t('source.ready', { readable: sourceStatus.ready, total: sourceStatus.total })}
+          {shortcuts && <kbd className="font-sans text-[11px] text-faint">⌘,</kbd>}
         </button>
       </div>
     </aside>
   );
 }
 
-function MonthSummary({ days, selectedDate }: { days: Map<string, DaySummary>; selectedDate: string }) {
+function MonthSummary({ days, month, onReport }: { days: Map<string, DaySummary>; month: string; onReport: (month: string) => void }) {
   const { t } = useI18n();
-  const month = selectedDate.slice(0, 7);
   const inMonth = [...days.values()].filter((day) => day.date.startsWith(month));
   const total = inMonth.reduce((sum, day) => sum + day.confirmedSeconds, 0);
   const withWork = inMonth.filter(dayHasWork);
@@ -272,6 +362,14 @@ function MonthSummary({ days, selectedDate }: { days: Map<string, DaySummary>; s
         <span className="inline-flex items-center gap-1.5"><span className="h-[3px] w-3 rounded-full bg-brand" />{t('days.legendPending')}</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-[3px] w-3 rounded-full bg-faint" />{t('days.legendReviewed')}</span>
       </div>
+      <button
+        type="button"
+        className="month-report-button -mx-2 mt-2 flex h-[30px] items-center gap-2 rounded-md px-2 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        onClick={() => onReport(month)}
+      >
+        <FileText className="size-3.5" />
+        <span className="flex-1">{t('month.open')}</span>
+      </button>
     </dl>
   );
 }

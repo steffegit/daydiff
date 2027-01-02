@@ -4,6 +4,14 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Audience, Locale, OutputFormat, ProfileKind, ProviderId, SourceType, WorkMode } from '../contracts.js';
 import { DaydiffService } from '../app/service.js';
+import { detectSetup, listRecentSessions, quickSetup } from '../app/setup.js';
+import { AppleCalendar, findCalendarHelper } from '../integrations/apple-calendar.js';
+import { AgentRunner, type Exec } from '../integrations/agent-runner.js';
+import { AiAssistant } from '../app/ai.js';
+import { WorkRules } from '../app/rules.js';
+import { CalendarFeeds } from '../integrations/calendar-feeds.js';
+import { Forges, runCommand, type CommandRunner } from '../integrations/forges.js';
+import { monthlyReportHtml } from '../reports/monthly.js';
 import { JiraService, JiraWorkflowError } from '../integrations/jira-service.js';
 import { sessionToken } from '../util/id.js';
 
@@ -91,6 +99,10 @@ export interface ServerOptions {
   webRoot?: string;
   fixturesRoot?: string;
   demo?: boolean;
+  /** Renders a printable HTML page to PDF. The desktop app passes one; the plain server has none. */
+  renderPdf?: (html: string) => Promise<Uint8Array>;
+  /** Path of the Apple Calendar helper; found next to the app or in build/native when left out. */
+  calendarHelper?: string | null;
 }
 
 export interface RunningServer {
@@ -167,6 +179,19 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     url, port: boundPort, token,
     close: () => new Promise<void>((resolvePromise, reject) => server.close((error) => error ? reject(error) : resolvePromise())),
   };
+}
+
+/** The sample never reads the real accounts on this computer. */
+const sampleRunner: CommandRunner = async (command) => { throw new Error(`${command} is not used in the sample`); };
+function forgeRunner(options: ServerOptions): CommandRunner { return options.demo ? sampleRunner : runCommand; }
+/** The sample never runs the person's agent CLIs. */
+const sampleExec: Exec = async (command) => { throw new Error(`${command} is not used in the sample`); };
+function assistant(service: DaydiffService, options: ServerOptions): AiAssistant {
+  return new AiAssistant(service, new AgentRunner(service.dbPath, options.demo ? sampleExec : undefined));
+}
+/** The sample never touches the Mac's real calendars. */
+function appleCalendar(service: DaydiffService, options: ServerOptions): AppleCalendar {
+  return new AppleCalendar(service, options.demo ? null : findCalendarHelper(options.calendarHelper));
 }
 
 async function routeApi(request: IncomingMessage, url: URL, method: string, service: DaydiffService, options: ServerOptions): Promise<unknown> {
@@ -297,6 +322,140 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
     });
     return { ...service.providerCatalog(profileId), provider: status };
   }
+  if (method === 'GET' && path === '/api/setup/sessions') {
+    const providerId = query.get('providerId');
+    if (!providerId) throw new HttpError(400, 'providerId is required');
+    return { schemaVersion: '1.0.0', ...listRecentSessions(service, providerId as ProviderId, new Date().toISOString()) };
+  }
+  if (method === 'GET' && path === '/api/setup/detect') return { schemaVersion: '1.0.0', ...detectSetup(service, new Date().toISOString()) };
+  if (method === 'POST' && path === '/api/setup/quick') {
+    const body = await readJson(request);
+    return {
+      schemaVersion: '1.0.0',
+      ...quickSetup(service, {
+        timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+        locale: body.locale === 'ro' ? 'ro' : 'en',
+        providerIds: stringArray(body.providerIds) as ProviderId[],
+        financeEnabled: body.financeEnabled === true,
+        suggestionsEnabled: body.suggestionsEnabled === true,
+      }),
+    };
+  }
+  if (method === 'POST' && path === '/api/sources/refresh') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const local = service.refreshSources(profileId);
+    const calendars = await new CalendarFeeds(service).refresh(profileId);
+    const apple = await appleCalendar(service, options).refresh(profileId);
+    const forges = await new Forges(service, forgeRunner(options)).refresh(profileId);
+    return {
+      schemaVersion: '1.0.0', ...local, imported: local.imported + calendars.imported + apple.imported + forges.imported,
+      failed: local.failed + calendars.failed + apple.failed + forges.failed, calendars: calendars.feeds,
+    };
+  }
+  if (method === 'GET' && path === '/api/forges') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    return { schemaVersion: '1.0.0', profileId, forges: await new Forges(service, forgeRunner(options)).status(profileId) };
+  }
+  if (method === 'POST' && path === '/api/forges/connect') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const forge = text(body.forge, 'forge') as 'github' | 'gitlab';
+    const result = await new Forges(service, forgeRunner(options)).connect(profileId, forge);
+    return { schemaVersion: '1.0.0', profileId, ...result, forges: await new Forges(service, forgeRunner(options)).status(profileId) };
+  }
+  if (method === 'POST' && path === '/api/forges/disconnect') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    new Forges(service, forgeRunner(options)).disconnect(profileId, text(body.forge, 'forge') as 'github' | 'gitlab');
+    return { schemaVersion: '1.0.0', profileId, forges: await new Forges(service, forgeRunner(options)).status(profileId) };
+  }
+  if (method === 'GET' && path === '/api/reports/month') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    const locale = query.get('locale') === 'ro' ? 'ro' : query.get('locale') === 'en' ? 'en' : undefined;
+    const report = service.monthlyReport(profileId, text(query.get('month'), 'month'), locale);
+    return { schemaVersion: '1.0.0', report, html: monthlyReportHtml(report), pdfAvailable: Boolean(options.renderPdf) };
+  }
+  if (method === 'POST' && path === '/api/reports/month/pdf') {
+    const body = await readJson(request);
+    if (!options.renderPdf) throw new HttpError(501, 'PDF export needs the desktop app; use Print and choose Save as PDF');
+    const locale = body.locale === 'ro' ? 'ro' : body.locale === 'en' ? 'en' : undefined;
+    const report = service.monthlyReport(text(body.profileId, 'profileId'), text(body.month, 'month'), locale);
+    const pdf = await options.renderPdf(monthlyReportHtml(report));
+    const person = report.person.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'work';
+    return { schemaVersion: '1.0.0', filename: `daydiff-${report.month}-${person}.pdf`, base64: Buffer.from(pdf).toString('base64') };
+  }
+  if (method === 'GET' && path === '/api/rules') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    return { schemaVersion: '1.0.0', profileId, rules: new WorkRules(service.repo).list(profileId) };
+  }
+  if (method === 'POST' && path === '/api/rules') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    service.repo.requireProfile(profileId);
+    const result = new WorkRules(service.repo).create(profileId, { workspace: text(body.workspace, 'workspace'), label: text(body.label, 'label'), projectId: text(body.projectId, 'projectId') });
+    return { schemaVersion: '1.0.0', profileId, ...result };
+  }
+  if (method === 'POST' && path === '/api/rules/remove') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const rules = new WorkRules(service.repo);
+    rules.remove(profileId, text(body.ruleId, 'ruleId'));
+    return { schemaVersion: '1.0.0', profileId, rules: rules.list(profileId) };
+  }
+  if (method === 'GET' && path === '/api/ai/status') {
+    return { schemaVersion: '1.0.0', ...await assistant(service, options).status({ checkServers: query.get('checkServers') === '1' }) };
+  }
+  if (method === 'POST' && path === '/api/ai/suggest') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    return { schemaVersion: '1.0.0', profileId, ...await assistant(service, options).suggestDay(profileId, text(body.selectionId, 'selectionId')) };
+  }
+  if (method === 'POST' && path === '/api/ai/issue-titles') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const keys = Array.isArray(body.keys) ? body.keys.filter((key): key is string => typeof key === 'string') : [];
+    return { schemaVersion: '1.0.0', profileId, ...await assistant(service, options).lookupIssueTitles(profileId, keys) };
+  }
+  if (method === 'POST' && path === '/api/ai/jira') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    return { schemaVersion: '1.0.0', profileId, ...await assistant(service, options).sendJira(profileId, typeof body.locale === 'string' ? body.locale : 'en') };
+  }
+  if (method === 'GET' && path === '/api/calendars/apple') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    return { schemaVersion: '1.0.0', profileId, apple: await appleCalendar(service, options).status(profileId) };
+  }
+  if (method === 'POST' && path === '/api/calendars/apple/connect') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const apple = appleCalendar(service, options);
+    const result = await apple.connect(profileId);
+    return { schemaVersion: '1.0.0', profileId, ...result, apple: await apple.status(profileId) };
+  }
+  if (method === 'POST' && path === '/api/calendars/apple/disconnect') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const apple = appleCalendar(service, options);
+    apple.disconnect(profileId);
+    return { schemaVersion: '1.0.0', profileId, apple: await apple.status(profileId) };
+  }
+  if (method === 'GET' && path === '/api/calendars') {
+    const profileId = text(query.get('profileId'), 'profileId');
+    return { schemaVersion: '1.0.0', profileId, feeds: new CalendarFeeds(service).list(profileId) };
+  }
+  if (method === 'POST' && path === '/api/calendars') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    const added = await new CalendarFeeds(service).add(profileId, { url: text(body.url, 'url'), name: typeof body.name === 'string' ? body.name : undefined });
+    return { schemaVersion: '1.0.0', ...added };
+  }
+  if (method === 'POST' && path === '/api/calendars/remove') {
+    const body = await readJson(request);
+    const profileId = text(body.profileId, 'profileId');
+    new CalendarFeeds(service).remove(profileId, text(body.feedId, 'feedId'));
+    return { schemaVersion: '1.0.0', profileId, feeds: new CalendarFeeds(service).list(profileId) };
+  }
   if (method === 'POST' && path === '/api/providers/import') {
     const body = await readJson(request);
     return service.importProvider(text(body.profileId, 'profileId'), text(body.providerId, 'providerId') as ProviderId, {
@@ -423,6 +582,18 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
     service.repo.requireProfile(profileId);
     return { policy: service.repo.latestPolicy(profileId) };
   }
+  if (method === 'POST' && path === '/api/day/confirm') {
+    const body = await readJson(request);
+    return service.confirmDay(text(body.profileId, 'profileId'), text(body.selectionId, 'selectionId'));
+  }
+  if (method === 'POST' && path === '/api/needs/dismiss') {
+    const body = await readJson(request);
+    return service.dismissNeed(text(body.profileId, 'profileId'), text(body.needId, 'needId'));
+  }
+  if (method === 'POST' && path === '/api/day/reopen') {
+    const body = await readJson(request);
+    return service.reopenDay(text(body.profileId, 'profileId'), text(body.date, 'date'));
+  }
   if (method === 'POST' && path === '/api/report') {
     const body = await readJson(request);
     return service.report(text(body.profileId, 'profileId'), {
@@ -496,6 +667,10 @@ async function routeApi(request: IncomingMessage, url: URL, method: string, serv
     if (method === 'POST' && path === '/api/jira/proposals') {
       const body = await readJson(request);
       return { schemaVersion: '1.0.0', ...jira.createProposals(profileIdFrom(body), text(body.selectionId, 'selectionId'), (body.locale as Locale | undefined) ?? undefined) };
+    }
+    if (method === 'POST' && path === '/api/jira/day') {
+      const body = await readJson(request);
+      return { schemaVersion: '1.0.0', ...jira.dayWorklogs(profileIdFrom(body), text(body.selectionId, 'selectionId'), (body.locale as Locale | undefined) ?? undefined) };
     }
     if (method === 'POST' && path === '/api/jira/approve') {
       const body = await readJson(request);

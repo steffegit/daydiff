@@ -59,7 +59,7 @@ ${h2} Logging time in Jira
 Daydiff never contacts Jira. You post the worklogs with a Jira MCP server the user has connected, and only after the user approved them in Daydiff.
 
 1. \`list-work\` for the day, then \`prepare-jira-drafts --selection-id <id>\`.
-2. Ask the user to approve the drafts in Daydiff (Settings > Jira, or \`daydiff jira approve\`). Wait until they say they have. You cannot approve drafts.
+2. Ask the user to approve the drafts in Daydiff (the day's **Log to Jira** button, or \`daydiff jira approve\`). Wait until they say they have. You cannot approve drafts.
 3. \`jira-ready-worklogs\`. For each item under \`ready\`, call your Jira tool's add-worklog action with \`worklog.issueKey\`, \`worklog.started\`, \`worklog.timeSpent\` (or \`timeSpentSeconds\`) and \`worklog.comment\` exactly as given.
 4. Right after each successful Jira call, \`jira-mark-logged --delivery-id <id>\`, adding \`--jira-worklog-id\` when Jira returned one.
 5. Do not post anything under \`blocked\`. Tell the user what each blocked item's \`issues\` say.

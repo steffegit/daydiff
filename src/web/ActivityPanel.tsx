@@ -1,20 +1,23 @@
-import { AlertTriangle, ChevronRight, Link2, Minus, Plus, RotateCcw, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import type { Activity, ActivityStatus, Billability, Client, Profile, Project, ReviewState, TimeEntry } from '../contracts.js';
+import { AlertTriangle, CheckCircle2, ChevronRight, EyeOff, Link2, Lock, Minus, MoreHorizontal, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Activity, ActivityStatus, Billability, Client, Evidence, Profile, Project, ReviewState, Source, TimeEntry } from '../contracts.js';
 import { api } from './api.js';
 import { Button } from './components/ui/button.js';
 import { Checkbox } from './components/ui/checkbox.js';
 import { DatePicker } from './components/ui/date-picker.js';
 import { Disclosure } from './components/ui/disclosure.js';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './components/ui/dropdown-menu.js';
 import { Input, Textarea } from './components/ui/input.js';
 import { Label } from './components/ui/label.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.js';
 import { cn } from './components/ui/utils.js';
 import { useI18n } from './i18n.js';
 import { UNASSIGNED_COLOR } from './shell/projectColors.js';
-import { SectionHeading } from './ThreadPanel.js';
+import { SourceIcon } from './shell/SourceIcon.js';
+import { SnippetChatDialog, type InspectState } from './SnippetChatDialog.js';
 import { formatCompactDuration, formatDuration, formatLocal, formatLocalTime, zonedTimeToIso } from './time.js';
 import { ActivityContextFields } from './work/ActivityContextFields.js';
+import { evidenceDuration, fileName, SectionHeading } from './work/evidence.js';
 
 const STATUSES: ActivityStatus[] = ['discussed', 'investigated', 'drafted', 'implemented', 'verified', 'delivered', 'blocked', 'unknown'];
 const BILLABILITY: Billability[] = ['UNDECIDED', 'BILLABLE', 'NONBILLABLE'];
@@ -23,9 +26,17 @@ const PRESETS = [15, 30, 45, 60, 90];
 interface PanelProps {
   state: ReviewState;
   selectedIds: Set<string>;
+  selectedParts: Record<string, string[]>;
+  pinnedIds: Set<string>;
   date: string;
   busy: boolean;
   colors: Map<string, string>;
+  /** The expanded task; owned by the day so "Needs you" can open one. */
+  openId: string | null;
+  onOpenIdChange: (id: string | null) => void;
+  onSetEvidence: (evidenceIds: string[], included: boolean) => void;
+  onTogglePart: (evidence: Evidence, partId: string, checked: boolean) => void;
+  onDeleteEvidence: (evidenceId: string) => void;
   onChanged: (extraEvidenceIds?: string[]) => Promise<void>;
   onError: (message: string) => void;
   onToast: (message: string) => void;
@@ -50,9 +61,88 @@ function minutesOf(entry: TimeEntry | undefined): string {
   return '';
 }
 
-function ActivityRow({ activity, profile, clients, projects, date, busy, color, open, onOpenChange, onChanged, onError, onToast }: {
+interface SourceProps {
+  sources: Map<string, Source>;
+  selectedIds: Set<string>;
+  pinnedIds: Set<string>;
+  onToggleEvidence: (evidenceId: string, checked: boolean) => void;
+  onOpenConversation: (evidenceId: string, trigger: HTMLElement | null) => void;
+  onInspect: (evidenceId: string) => void;
+  onDeleteEvidence: (evidenceId: string) => void;
+}
+
+/** One source of an activity, as a row inside the expanded task. */
+function SourceRow({ evidence, timezone, busy, sources, selectedIds, pinnedIds, onToggleEvidence, onOpenConversation, onInspect, onDeleteEvidence }: SourceProps & {
+  evidence: Evidence; timezone: string; busy: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const source = sources.get(evidence.sourceId);
+  const pinned = pinnedIds.has(evidence.id);
+  const checked = selectedIds.has(evidence.id) && !pinned;
+  const parts = evidence.metadata.parts ?? [];
+  const sourceLabel = source?.type ? t(`source.type.${source.type}` as 'source.type.text') : t('threads.sourceFallback');
+  const via = source?.type === 'text' || source?.type === 'activity-csv' ? fileName(evidence.locator) : null;
+  return (
+    <li
+      className={cn('source-row group flex h-8 items-center gap-2.5 rounded-md px-1.5 text-[12.5px] hover:bg-accent/60', !checked && 'text-faint', pinned && 'is-pinned')}
+      data-evidence-id={evidence.id}
+    >
+      <Checkbox
+        aria-label={t('work.sourceAria', { title: evidence.title })}
+        checked={checked}
+        disabled={pinned || busy}
+        onCheckedChange={(value) => onToggleEvidence(evidence.id, value === true)}
+      />
+      <time className="w-[38px] shrink-0 text-muted-foreground tabular" dateTime={evidence.timestamp}>{formatLocalTime(evidence.timestamp, timezone, locale)}</time>
+      <span className="flex w-4 shrink-0 justify-center" title={sourceLabel}>
+        {pinned ? <EyeOff className="size-[15px] text-faint" aria-hidden="true" /> : <SourceIcon type={source?.type} />}
+      </span>
+      <span className="source-badge visually-hidden">{sourceLabel}</span>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        className={cn('source-title min-w-0 flex-1 truncate text-left', checked ? 'text-secondary-foreground hover:text-foreground' : 'text-faint')}
+        onClick={(event) => onOpenConversation(evidence.id, event.currentTarget)}
+      >
+        {evidence.title}
+        {via && <span className="ml-2 text-faint">{via}</span>}
+      </button>
+      {evidence.issue && <span className="shrink-0 font-mono text-[11.5px] text-faint">{evidence.issue}</span>}
+      <span className="w-[44px] shrink-0 text-right text-faint tabular">{evidenceDuration(evidence) ?? ''}</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" aria-label={t('threads.moreActions')} className="-mr-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-faint opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100">
+            <MoreHorizontal className="size-3.5" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => onOpenConversation(evidence.id, null)}>
+            <ChevronRight />
+            {t((parts.length || 1) === 1 ? 'threads.inspectOne' : 'threads.inspectMany', { count: parts.length || 1 })}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { onOpenConversation(evidence.id, null); onInspect(evidence.id); }}>
+            <CheckCircle2 />
+            {t('threads.checkSource')}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem destructive disabled={busy} onSelect={() => onDeleteEvidence(evidence.id)}>
+            <Trash2 />
+            {t('common.delete')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </li>
+  );
+}
+
+function ActivityRow({ activity, profile, clients, projects, date, busy, color, open, included, dayEvidence, sourceProps, onSetIncluded, onOpenChange, onChanged, onError, onToast }: {
   activity: ActivityWithMerge; profile: Profile; clients: Client[]; projects: Project[]; date: string; busy: boolean; color: string;
   open: boolean; onOpenChange: (open: boolean) => void;
+  /** Counts toward the day; left-out rows stay listed, quiet, with a way back in. */
+  included: boolean;
+  dayEvidence: Evidence[];
+  sourceProps: SourceProps;
+  onSetIncluded: (evidenceIds: string[], included: boolean) => void;
   onChanged: (extra?: string[]) => Promise<void>;
   onError: (message: string) => void; onToast: (message: string) => void;
 }) {
@@ -160,45 +250,119 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
     setMinutes(String(Math.max(0, Math.round((current + delta) / 5) * 5)));
   };
 
+  // Quick ±15 min from the row itself; saved a moment after the last click.
+  const [pendingSeconds, setPendingSeconds] = useState<number | null>(null);
+  const saveTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(saveTimer.current), []);
+  useEffect(() => { setPendingSeconds(null); }, [activity.revision, confirmedTotal]);
+  const shownSeconds = pendingSeconds ?? (confirmedTotal > 0 ? confirmedTotal : proposedTotal);
+  const quickStep = (delta: number): void => {
+    const base = pendingSeconds ?? (confirmedTotal > 0 ? confirmedTotal : proposedTotal);
+    const next = Math.max(0, Math.round((base + delta) / 300) * 300);
+    setPendingSeconds(next);
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      const entry = entries[0];
+      const others = entries.slice(1).reduce((sum, item) => sum + (item.confirmedSeconds ?? item.proposedSeconds ?? 0), 0);
+      void run(async () => {
+        await api(`/api/activity/${activity.id}/time`, {
+          method: 'POST', body: {
+            profileId: profile.id, entryId: entry?.id, workDate: entry?.workDate ?? date,
+            confirmedSeconds: Math.max(0, next - others), startAt: entry?.startAt ?? null, billability: entry?.billability ?? 'UNDECIDED',
+          },
+        });
+        await onChanged();
+      }, t('work.stepToast', { duration: formatCompactDuration(next) }));
+    }, 650);
+  };
+
+  // A short highlight whenever the activity changes, so edits from anywhere are visible.
+  const [flash, setFlash] = useState(false);
+  const seenRevision = useRef(activity.revision);
+  const seenSeconds = useRef(confirmedTotal);
+  useEffect(() => {
+    if (seenRevision.current === activity.revision && seenSeconds.current === confirmedTotal) return undefined;
+    seenRevision.current = activity.revision;
+    seenSeconds.current = confirmedTotal;
+    setFlash(true);
+    const timer = window.setTimeout(() => setFlash(false), 900);
+    return () => window.clearTimeout(timer);
+  }, [activity.revision, confirmedTotal]);
+
+  const daySourceIds = dayEvidence.filter((evidence) => !sourceProps.pinnedIds.has(evidence.id)).map((evidence) => evidence.id);
+
   return (
-    <article className={cn('activity-card border-t border-border', open && 'is-open bg-muted')} data-activity-id={activity.id}>
-      <button
-        type="button"
-        className={cn('activity-row flex min-h-10 w-full items-center gap-3 px-2 py-2 text-left', !open && 'hover:bg-accent/60')}
-        aria-expanded={open}
-        aria-controls={fieldId('editor')}
-        onClick={() => onOpenChange(!open)}
-      >
-        <span className="size-[7px] shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="activity-title truncate text-[13px]">{activity.title}</span>
-          {activity.blocker && <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-label={t('activity.blocker')} />}
-        </span>
-        <span className="hidden w-[170px] shrink-0 items-center gap-1.5 truncate text-muted-foreground md:flex">
-          <span className="truncate">{activity.project ?? t('activity.noProject')}</span>
-          {activity.client && <span className="client-chip truncate text-faint" data-client-id={clientEntity?.id ?? ''}>{activity.client}</span>}
-        </span>
-        <span className="w-[76px] shrink-0">
-          {activity.issue
-            ? <span className="issue-chip rounded-[4px] bg-accent px-1.5 font-mono text-[11.5px] leading-[18px] text-muted-foreground">{activity.issue}</span>
-            : <span className="unmatched-chip inline-flex items-center gap-1 text-[12px] text-warning"><Link2 className="size-3.5" />{t('activity.noIssueShort')}</span>}
-        </span>
-        <span className={cn('w-[64px] shrink-0 text-right font-medium tabular', unconfirmed && 'font-normal text-faint', overlap && 'text-warning')} title={unconfirmed ? t('activity.proposedOnly') : undefined}>
-          {confirmedTotal > 0 ? formatCompactDuration(confirmedTotal) : proposedTotal > 0 ? `${formatCompactDuration(proposedTotal)}?` : '—'}
-        </span>
-        <ChevronRight className={cn('size-3.5 shrink-0 text-faint transition-transform', open && 'rotate-90')} aria-hidden="true" />
-      </button>
+    <article className={cn('activity-card border-t border-border', open && 'is-open bg-muted', !included && 'is-left-out', flash && 'animate-flash')} data-activity-id={activity.id}>
+      <div className="activity-head group/row flex items-center">
+        <button
+          type="button"
+          className={cn('activity-row flex min-h-10 min-w-0 flex-1 items-center gap-3 py-2 pl-2 text-left', !open && 'hover:bg-accent/60')}
+          aria-expanded={open}
+          aria-controls={fieldId('editor')}
+          onClick={() => onOpenChange(!open)}
+        >
+          <ChevronRight className={cn('size-3.5 shrink-0 text-faint transition-transform duration-150', open && 'rotate-90')} aria-hidden="true" />
+          <span className={cn('size-[7px] shrink-0 rounded-full transition-opacity', !included && 'opacity-40')} style={{ background: color }} aria-hidden="true" />
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className={cn('activity-title truncate text-[13px]', !included && 'text-faint line-through decoration-faint/60')}>{activity.title}</span>
+            {activity.blocker && <AlertTriangle className="size-3.5 shrink-0 text-warning" aria-label={t('activity.blocker')} />}
+          </span>
+          <span className="hidden w-[170px] shrink-0 items-center gap-1.5 truncate text-muted-foreground md:flex">
+            <span className="truncate">{activity.project ?? t('activity.noProject')}</span>
+            {activity.client && <span className="client-chip truncate text-faint" data-client-id={clientEntity?.id ?? ''}>{activity.client}</span>}
+          </span>
+          <span className="w-[76px] shrink-0">
+            {activity.issue
+              ? <span className="issue-chip rounded-[4px] bg-accent px-1.5 font-mono text-[11.5px] leading-[18px] text-muted-foreground" title={activity.issueTitle ? `${activity.issue}: ${activity.issueTitle}` : undefined}>{activity.issue}</span>
+              : <span className="unmatched-chip inline-flex items-center gap-1 text-[12px] text-warning"><Link2 className="size-3.5" />{t('activity.noIssueShort')}</span>}
+          </span>
+        </button>
+        {included ? (
+          <span className="time-cell flex w-[96px] shrink-0 items-center justify-end pr-2">
+            <button type="button" aria-label={t('work.lessTime')} disabled={busy || localBusy} onClick={() => quickStep(-900)}
+              className="time-step inline-flex size-5 items-center justify-center rounded text-faint opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100">
+              <Minus className="size-3" />
+            </button>
+            <span
+              className={cn('activity-time w-[52px] text-right font-medium tabular', unconfirmed && pendingSeconds === null && 'font-normal text-faint', overlap && 'text-warning')}
+              title={unconfirmed && pendingSeconds === null ? t('activity.proposedOnly') : undefined}
+            >
+              {shownSeconds > 0 ? `${formatCompactDuration(shownSeconds)}${unconfirmed && pendingSeconds === null ? '?' : ''}` : '—'}
+            </span>
+            <button type="button" aria-label={t('work.moreTime')} disabled={busy || localBusy} onClick={() => quickStep(900)}
+              className="time-step inline-flex size-5 items-center justify-center rounded text-faint opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100">
+              <Plus className="size-3" />
+            </button>
+          </span>
+        ) : (
+          <span className="flex w-[96px] shrink-0 justify-end pr-2">
+            <Button variant="ghost" size="sm" className="include-button" aria-label={t('work.includeAria', { title: activity.title })} disabled={busy || daySourceIds.length === 0}
+              onClick={() => onSetIncluded(daySourceIds, true)}>
+              <Plus />{t('work.include')}
+            </Button>
+          </span>
+        )}
+      </div>
 
       {!open && (activity.context || activity.blocker) && (
-        <p className="activity-notes -mt-1.5 truncate pb-2 pl-[27px] pr-24 text-[12px] text-faint">
+        <p className="activity-notes -mt-1.5 truncate pb-2 pl-[45px] pr-24 text-[12px] text-faint">
           {activity.blocker ? <span className="blocker-line">{t('activity.blocker')} {activity.blocker}</span> : <span className="context-line">{activity.context}</span>}
         </p>
       )}
 
       {open && (
+        <ul className="activity-sources animate-expand grid gap-px pb-2 pl-[37px] pr-3" aria-label={t('work.sources')}>
+          {dayEvidence.map((evidence) => (
+            <SourceRow key={evidence.id} evidence={evidence} timezone={profile.timezone} busy={busy} {...sourceProps} />
+          ))}
+          {dayEvidence.length === 0 && <li className="px-1.5 py-1 text-[12.5px] text-faint">{t('work.addedByYou')}</li>}
+        </ul>
+      )}
+
+      {open && (
         <form
           id={fieldId('editor')}
-          className="activity-editor grid gap-5 pb-4 pl-[27px] pr-3 pt-1 lg:grid-cols-[minmax(0,1fr)_220px]"
+          className="activity-editor animate-expand grid gap-5 border-t border-border/60 pb-4 pl-[45px] pr-3 pt-3 lg:grid-cols-[minmax(0,1fr)_220px]"
           onSubmit={(event) => { event.preventDefault(); void save(); }}
           onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onOpenChange(false); } }}
         >
@@ -250,24 +414,6 @@ function ActivityRow({ activity, profile, clients, projects, date, busy, color, 
             <p className="confidence-line text-[12px] leading-relaxed text-muted-foreground">
               <span className="text-faint">{t('activity.whyGrouped')}</span> {activity.confidenceReason}
             </p>
-            {activity.evidence.length > 0 && (
-              <div className="evidence-chips grid grid-cols-[minmax(0,1fr)] gap-0.5">
-                {activity.evidence.map((evidence) => (
-                  <details key={evidence.id} className="evidence-chip group rounded-md px-1.5 py-1 hover:bg-accent/60 open:bg-accent/40">
-                    <summary className="flex items-center gap-2 text-[12.5px] text-secondary-foreground">
-                      <ChevronRight className="size-3 shrink-0 text-faint transition-transform group-open:rotate-90" />
-                      <span className="text-faint tabular">{formatLocalTime(evidence.timestamp, profile.timezone, locale)}</span>
-                      <span className="min-w-0 flex-1 truncate">{evidence.title}</span>
-                      <span className="font-mono text-[11.5px] text-faint">{evidence.issue ?? t('activity.noIssue')}</span>
-                    </summary>
-                    <div className="pb-1 pl-5 pt-1.5">
-                      <p className="text-[12.5px] leading-relaxed text-muted-foreground">{evidence.excerpt}</p>
-                      <code className="mt-1 block break-all font-mono text-[11px] text-faint">{evidence.id} · {evidence.locator}</code>
-                    </div>
-                  </details>
-                ))}
-              </div>
-            )}
           </div>
 
           <div className="grid min-w-0 content-start gap-3">
@@ -488,27 +634,65 @@ function ManualAdd({ profileId, timezone, date, clients, projects, defaultClient
   );
 }
 
-export function ActivityPanel({ state, selectedIds, date, busy, colors, onChanged, onError, onToast }: PanelProps) {
+export function ActivityPanel({
+  state, selectedIds, selectedParts, pinnedIds, date, busy, colors, openId, onOpenIdChange, onSetEvidence, onTogglePart, onDeleteEvidence,
+  onChanged, onError, onToast,
+}: PanelProps) {
   const { t, locale } = useI18n();
-  const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const included = state.activities.filter((activity) => !activity.excluded && !activity.private && activity.evidence.some((evidence) => selected.has(evidence.id)));
-  const excluded = state.activities.filter((activity) => activity.excluded || activity.private);
+  const [showHidden, setShowHidden] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [inspected, setInspected] = useState<Record<string, InspectState>>({});
+  const conversationTrigger = useRef<HTMLElement | null>(null);
+  const sources = useMemo(() => new Map(state.sources.map((source) => [source.id, source])), [state.sources]);
+  const threadIds = useMemo(() => new Set(state.threads.map((evidence) => evidence.id)), [state.threads]);
+  const includedIds = useMemo(() => new Set(state.includedActivityIds), [state.includedActivityIds]);
+  const inDay = (activity: Activity): boolean => activity.evidence.some((evidence) => threadIds.has(evidence.id)) || activity.timeEntries.length > 0;
+  const dayActivities = state.activities.filter(inDay);
+  const included = dayActivities.filter((activity) => includedIds.has(activity.id));
+  const leftOut = dayActivities.filter((activity) => !includedIds.has(activity.id) && !activity.excluded && !activity.private
+    && activity.evidence.some((evidence) => threadIds.has(evidence.id) && !pinnedIds.has(evidence.id)));
+  const listed = [...included, ...leftOut];
+  const excluded = dayActivities.filter((activity) => activity.excluded || activity.private);
+  const linked = new Set(state.activities.flatMap((activity) => activity.evidence.map((evidence) => evidence.id)));
+  const orphans = state.threads.filter((evidence) => !linked.has(evidence.id));
   const mergeOptions = included.map((activity) => ({ id: activity.id, title: activity.title, issue: activity.issue }));
   const summary = state.summary;
   const colorFor = (activity: Activity): string => activity.project ? colors.get(activity.project) ?? UNASSIGNED_COLOR : UNASSIGNED_COLOR;
 
-  useEffect(() => { setOpenId(null); setAdding(false); }, [date, state.profile.id]);
+  useEffect(() => { setAdding(false); setShowHidden(false); setConversationId(null); }, [date, state.profile.id]);
+
+  const toggleEvidence = (evidenceId: string, checked: boolean): void => onSetEvidence([evidenceId], checked);
+
+  const inspect = async (id: string): Promise<void> => {
+    setInspected((current) => ({ ...current, [id]: 'loading' }));
+    try {
+      const body = await api<{ source?: { excerpt: string; locator: string } }>(`/api/evidence/${encodeURIComponent(id)}/source?profileId=${encodeURIComponent(state.profile.id)}`);
+      if (!body.source) throw new Error('Source unavailable');
+      setInspected((current) => ({ ...current, [id]: body.source! }));
+    } catch {
+      setInspected((current) => ({ ...current, [id]: 'error' }));
+    }
+  };
+
+  const sourceProps: SourceProps = {
+    sources, selectedIds, pinnedIds, onToggleEvidence: toggleEvidence,
+    onOpenConversation: (id, trigger) => { conversationTrigger.current = trigger; setConversationId(id); },
+    onInspect: (id) => { void inspect(id); },
+    onDeleteEvidence,
+  };
+  const conversation = conversationId ? state.threads.find((evidence) => evidence.id === conversationId) ?? null : null;
+  const sourceLabel = (type: string | undefined): string => type ? t(`source.type.${type}` as 'source.type.text') : t('threads.sourceFallback');
 
   return (
-    <section className="activities-panel mt-7" id="step-review" aria-labelledby="activities-heading">
+    <section className="activities-panel" id="step-review" aria-labelledby="activities-heading">
       <SectionHeading
         id="activities-heading"
-        title={t('activity.heading')}
+        title={t('work.title')}
         meta={(
           <>
             <span className="count-chip text-faint tabular">{included.length}</span>
+            {leftOut.length > 0 && <span className="left-out-count ml-1 text-[12px] text-faint">{leftOut.length === 1 ? t('work.leftOutOne') : t('work.leftOut', { count: leftOut.length })}</span>}
             {summary.unmatchedIssues > 0 && (
               <span className="ml-1.5 inline-flex items-center gap-1 text-[12px] text-warning">
                 <AlertTriangle className="size-3.5" />{t('activity.unmatchedCount', { count: summary.unmatchedIssues })}
@@ -542,22 +726,14 @@ export function ActivityPanel({ state, selectedIds, date, busy, colors, onChange
         </div>
       )}
 
-      <div className="ledger-head flex h-7 items-center gap-3 border-t border-border px-2 text-[12px] text-faint" aria-hidden="true">
-        <span className="w-[7px]" />
-        <span className="flex-1">{t('activity.colWhat')}</span>
-        <span className="hidden w-[170px] md:block">{t('activity.project')}</span>
-        <span className="w-[76px]">{t('activity.issue')}</span>
-        <span className="w-[64px] text-right">{t('activity.colTime')}</span>
-        <span className="w-3.5" />
-      </div>
       <div className="activity-list border-b border-border">
-        {included.length === 0 && !adding && (
+        {listed.length === 0 && !adding && (
           <div className="empty-state border-t border-border px-2 py-6 text-center">
             <strong className="block text-[13px] font-medium text-foreground">{t('activity.emptyTitle')}</strong>
             <p className="mt-0.5 text-[12.5px] text-muted-foreground">{t('activity.emptyBody')}</p>
           </div>
         )}
-        {included.map((activity) => (
+        {listed.map((activity) => (
           <ActivityRow
             key={activity.id}
             activity={{ ...activity, mergeOptions }}
@@ -568,7 +744,11 @@ export function ActivityPanel({ state, selectedIds, date, busy, colors, onChange
             busy={busy}
             color={colorFor(activity)}
             open={openId === activity.id}
-            onOpenChange={(open) => setOpenId(open ? activity.id : null)}
+            included={includedIds.has(activity.id)}
+            dayEvidence={activity.evidence.filter((evidence) => threadIds.has(evidence.id))}
+            sourceProps={sourceProps}
+            onSetIncluded={onSetEvidence}
+            onOpenChange={(open) => onOpenIdChange(open ? activity.id : null)}
             onChanged={onChanged}
             onError={onError}
             onToast={onToast}
@@ -582,31 +762,68 @@ export function ActivityPanel({ state, selectedIds, date, busy, colors, onChange
         )}
       </div>
 
-      {excluded.length > 0 && (
-        <div className="excluded-block mt-6">
-          <SectionHeading title={t('activity.excludedPrivate')} meta={<span className="text-faint tabular">{excluded.length}</span>} />
-          <div className="border-y border-border">
-            {excluded.map((activity) => (
-              <div key={activity.id} className="excluded-row flex min-h-9 items-center gap-3 border-t border-border px-2 py-1.5 text-faint first:border-t-0">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-muted-foreground">{activity.title}</span>
-                  <span className="block truncate text-[12px]">{activity.issue ? `${activity.issue} · ` : ''}{activity.confidenceReason}</span>
-                </span>
-                {activity.private && activity.excluded
-                  ? <span className="pinned-label shrink-0 text-[12px]">{t('activity.pinnedExclusion')}</span>
-                  : (
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
-                      try { await api(`/api/activity/${activity.id}`, { method: 'PATCH', body: { profileId: state.profile.id, changes: { excluded: false, private: false } } }); await onChanged(); }
-                      catch (error) { onError(error instanceof Error ? error.message : t('activity.restoreError')); }
-                    }}>
-                      <RotateCcw />
-                      {t('activity.restore')}
-                    </Button>
-                  )}
-              </div>
-            ))}
-          </div>
+      {orphans.length > 0 && (
+        <div className="orphan-sources mt-5">
+          <SectionHeading title={t('work.otherSources')} meta={<span className="text-faint tabular">{orphans.length}</span>} />
+          <ul className="grid gap-px">
+            {orphans.map((evidence) => <SourceRow key={evidence.id} evidence={evidence} timezone={state.profile.timezone} busy={busy} {...sourceProps} />)}
+          </ul>
         </div>
+      )}
+
+      {excluded.length > 0 && (
+        <div className="hidden-work mt-3">
+          <p className="flex items-center gap-2 px-2 text-[12.5px] text-faint">
+            <Lock className="size-3.5" aria-hidden="true" />
+            <span>{excluded.length === 1 ? t('work.hiddenOne') : t('work.hidden', { count: excluded.length })}</span>
+            <button type="button" className="show-hidden font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" aria-expanded={showHidden} onClick={() => setShowHidden((value) => !value)}>
+              {showHidden ? t('work.hide') : t('work.show')}
+            </button>
+          </p>
+          {showHidden && (
+            <div className="excluded-block animate-expand mt-2 border-y border-border">
+              {excluded.map((activity) => (
+                <div key={activity.id} className="excluded-row flex min-h-9 items-center gap-3 border-t border-border px-2 py-1.5 text-faint first:border-t-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-muted-foreground">{activity.title}</span>
+                    <span className="block truncate text-[12px]">{activity.issue ? `${activity.issue} · ` : ''}{activity.confidenceReason}</span>
+                  </span>
+                  {activity.private && activity.excluded
+                    ? <span className="pinned-label shrink-0 text-[12px]">{t('activity.pinnedExclusion')}</span>
+                    : (
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
+                        try { await api(`/api/activity/${activity.id}`, { method: 'PATCH', body: { profileId: state.profile.id, changes: { excluded: false, private: false } } }); await onChanged(); }
+                        catch (error) { onError(error instanceof Error ? error.message : t('activity.restoreError')); }
+                      }}>
+                        <RotateCcw />
+                        {t('activity.restore')}
+                      </Button>
+                    )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {conversation && (
+        <SnippetChatDialog
+          key={conversation.id}
+          evidence={conversation}
+          state={state}
+          sourceLabel={sourceLabel(sources.get(conversation.sourceId)?.type)}
+          sourceType={sources.get(conversation.sourceId)?.type}
+          checked={selectedIds.has(conversation.id)}
+          pinned={pinnedIds.has(conversation.id)}
+          busy={busy}
+          allowedParts={selectedParts[conversation.id]}
+          inspectState={inspected[conversation.id]}
+          onTogglePart={onTogglePart}
+          onToggleEvidence={toggleEvidence}
+          onInspect={(id) => { void inspect(id); }}
+          onClose={() => setConversationId(null)}
+          returnFocusTo={conversationTrigger.current}
+        />
       )}
     </section>
   );

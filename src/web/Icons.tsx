@@ -1,160 +1,34 @@
 import type { SVGProps } from 'react';
 
-type IconProps = SVGProps<SVGSVGElement>;
-
-function IconBase({ children, ...props }: IconProps) {
+/**
+ * Daydiff's app mark: a sunrise over a timeline, on its black tile. Drawn from
+ * docs/assets/logo-mark.svg. Every other UI icon comes from lucide-react.
+ */
+export function LogoMark(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" {...props}>
-      {children}
+    <svg viewBox="0 0 1254 1254" fill="none" aria-hidden="true" focusable="false" {...props}>
+      <rect width="1254" height="1254" rx="211" fill="#000" />
+      {/* A hairline so the black tile still reads on the black dark theme. */}
+      <rect x="24" y="24" width="1206" height="1206" rx="190" stroke="#fff" strokeOpacity="0.16" strokeWidth="48" />
+      <path fill="#FDD402" d="M598 228h59v116h-59ZM343 313H403V356H455V420H390V374H343Z M910 313H852V356H801V420H864V374H910ZM253 546h75v49h-75ZM925 546h77v49h-77Z" />
+      <path fill="#FC5800" d="M283 755h253v37h-253ZM585 755h207v37h-207ZM842 755h130v37h-130ZM376 831h77v38h-77ZM508 831h228v38h-228ZM792 831h86v38h-86Z" />
+      <path fill="#FC9F02" d="M343 720V648H363V594H375V539H416V485H466V435H546V401H710V435H790V485H841V539H877V594H891V648H910V720Z" />
+      <path fill="#FDB301" d="M466 435h324v42h-324Z" />
+      <path fill="#FDD403" d="M546 401h164v76h-164Z" />
+      <path fill="#FDC402" d="M466 477h324v62h-324Z" />
+      <path fill="#FFDC02" d="M545 477h165v62h-165Z" />
+      <path fill="#FCA101" d="M599 477h59v117h-59Z" />
+      <path fill="#FD6300" d="M411 594h53v54h-53Z" />
+      <path fill="#FC7700" d="M464 539h43v55h-43Z" />
+      <path fill="#FD6300" d="M507 594h38v54h-38Z" />
+      <path fill="#FC7700" d="M545 539h54v55h-54Z" />
+      <path fill="#FD6300" d="M599 594h59v54h-59Z" />
+      <path fill="#FC7700" d="M658 539h52v55h-52Z" />
+      <path fill="#FD6300" d="M710 594h35v54h-35Z" />
+      <path fill="#FC7700" d="M745 539h47v55h-47Z" />
+      <path fill="#FD6300" d="M792 594h53v54h-53Z" />
+      <path fill="#FC5400" d="M343 648h567v72h-567Z" />
+      <path fill="#FF8501" d="M411 648h53v72h-53ZM507 648h38v72h-38ZM599 648h59v72h-59ZM710 648h35v72h-35ZM792 648h53v72h-53Z" />
     </svg>
   );
-}
-
-export function LogoMark(props: IconProps) {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false" {...props}>
-      <rect width="20" height="20" rx="5" fill="currentColor" />
-      <rect x="4" y="5.5" width="12" height="2.4" rx="1.2" fill="var(--background)" />
-      <rect x="4" y="8.8" width="7.4" height="2.4" rx="1.2" fill="var(--background)" />
-      <rect x="4" y="12.1" width="9.8" height="2.4" rx="1.2" fill="var(--background)" />
-    </svg>
-  );
-}
-
-export function ReviewIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M5 4.5h14v15H5z" />
-      <path d="M8.5 9h7M8.5 12.5h7M8.5 16h4" />
-    </IconBase>
-  );
-}
-
-export function OutputIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M12 15V4M8 8l4-4 4 4" />
-      <path d="M5 14v5.5h14V14" />
-    </IconBase>
-  );
-}
-
-export function SettingsIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8" />
-      <circle cx="16" cy="7" r="2" />
-      <circle cx="8" cy="17" r="2" />
-      <circle cx="10" cy="12" r="2" />
-    </IconBase>
-  );
-}
-
-export function ChevronLeftIcon(props: IconProps) {
-  return <IconBase {...props}><path d="m14.5 6-6 6 6 6" /></IconBase>;
-}
-
-export function ChevronRightIcon(props: IconProps) {
-  return <IconBase {...props}><path d="m9.5 6 6 6-6 6" /></IconBase>;
-}
-
-export function UndoIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M9 7 5 11l4 4" />
-      <path d="M5 11h8.5a5 5 0 0 1 0 10H11" />
-    </IconBase>
-  );
-}
-
-export function SunIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <circle cx="12" cy="12" r="3.5" />
-      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" />
-    </IconBase>
-  );
-}
-
-export function MoonIcon(props: IconProps) {
-  return <IconBase {...props}><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z" /></IconBase>;
-}
-
-export function GearIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.9 19.3a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.7 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.7 8.94a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.58a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15.06 4.7a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.42 9c.14.61.67 1.04 1.3 1.04H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z" />
-    </IconBase>
-  );
-}
-
-export function PaletteIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H16a5 5 0 0 0 5-5c0-3.8-4-7.2-9-7.2Z" />
-      <circle cx="7.5" cy="11" r="1" /><circle cx="10" cy="7.5" r="1" /><circle cx="14.5" cy="7.5" r="1" />
-    </IconBase>
-  );
-}
-
-export function PlugIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0V8ZM12 16v5" />
-    </IconBase>
-  );
-}
-
-export function FolderIcon(props: IconProps) {
-  return <IconBase {...props}><path d="M3.5 6.5h6l2 2h9v9.5a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 3.5 18V6.5Z" /></IconBase>;
-}
-
-export function SourceIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M5 5.5h10l4 4V19H5z" /><path d="M15 5.5V9.5h4M8 13h8M8 16h5" />
-    </IconBase>
-  );
-}
-
-export function ShieldIcon(props: IconProps) {
-  return <IconBase {...props}><path d="M12 3.5 19 6v5.5c0 4.3-2.8 7.3-7 9-4.2-1.7-7-4.7-7-9V6l7-2.5Z" /><path d="m9 12 2 2 4-4" /></IconBase>;
-}
-
-export function SendIcon(props: IconProps) {
-  return <IconBase {...props}><path d="M21 3 10.5 13.5M21 3l-6.5 18-4-8-8-4L21 3Z" /></IconBase>;
-}
-
-export function DatabaseIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
-    </IconBase>
-  );
-}
-
-export function SlidersIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h7M15 18h5" />
-      <circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="13" cy="18" r="2" />
-    </IconBase>
-  );
-}
-
-export function SearchIcon(props: IconProps) {
-  return <IconBase {...props}><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></IconBase>;
-}
-
-export function CloseIcon(props: IconProps) {
-  return <IconBase {...props}><path d="m6 6 12 12M18 6 6 18" /></IconBase>;
-}
-
-export function CheckIcon(props: IconProps) {
-  return <IconBase {...props}><path d="m5 12.5 4.5 4.5L19 7" /></IconBase>;
-}
-
-export function InfoIcon(props: IconProps) {
-  return <IconBase {...props}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></IconBase>;
 }

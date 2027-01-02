@@ -8,9 +8,9 @@ import { redactExcerpt, redactText } from '../util/redact.js';
 import { MAX_STORED_PARTS_PER_THREAD } from './agents.js';
 import type { ImportedRecord, ReadResult, SourceAdapter } from './types.js';
 
-type ProviderKind = 'opencode' | 'github-copilot' | 'pi';
+export type ProviderKind = 'opencode' | 'github-copilot' | 'pi' | 'cursor' | 'gemini-cli' | 'aider' | 'zed';
 
-function contentText(content: unknown): string {
+export function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     return content.map((item) => {
@@ -31,7 +31,7 @@ function contentText(content: unknown): string {
   return '';
 }
 
-function normalizeTimestamp(value: unknown): string | null {
+export function normalizeTimestamp(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const ms = value > 100_000_000_000 ? value : value * 1000;
     const date = new Date(ms);
@@ -44,7 +44,7 @@ function normalizeTimestamp(value: unknown): string | null {
   return null;
 }
 
-function fileMtimeIso(path: string): string {
+export function fileMtimeIso(path: string): string {
   try { return statSync(path).mtime.toISOString(); } catch { return new Date(0).toISOString(); }
 }
 
@@ -64,7 +64,7 @@ function filesRecursively(root: string, predicate: (name: string) => boolean): s
   return result.sort();
 }
 
-function jsonlLines(raw: string, path: string, warnings: string[]): string[] {
+export function jsonlLines(raw: string, path: string, warnings: string[]): string[] {
   const lines = raw.split('\n');
   if (raw.length > 0 && !raw.endsWith('\n')) {
     lines.pop();
@@ -73,7 +73,7 @@ function jsonlLines(raw: string, path: string, warnings: string[]): string[] {
   return lines;
 }
 
-interface ParsedPart {
+export interface ParsedPart {
   id: string;
   timestamp: string;
   actor: EvidencePart['actor'];
@@ -81,7 +81,9 @@ interface ParsedPart {
   dedupeKey?: string;
 }
 
-function addPart(
+export type PartGroups = Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>;
+
+export function addPart(
   groups: Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>,
   sessionId: string,
   part: ParsedPart,
@@ -99,7 +101,7 @@ function addPart(
   group.parts.push(part);
 }
 
-function buildRecords(
+export function buildRecords(
   kind: ProviderKind,
   groups: Map<string, { locator: string; parts: ParsedPart[]; files: Set<string> }>,
   root: string,
@@ -432,7 +434,7 @@ function readPi(locator: string): ReadResult {
   return buildRecords('pi', groups, locator, warnings, quarantined);
 }
 
-function createProviderAdapter(
+export function createProviderAdapter(
   kind: ProviderKind,
   parserVersion: string,
   summary: string,

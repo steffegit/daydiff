@@ -74,7 +74,7 @@ describe('daydiff agent: the MCP tools as shell commands', () => {
     const help = agent(dbPath, ['generate-report', '--help']);
     expect(help.code).toBe(0);
     expect(help.stdout).toContain('--selection-id <string>');
-    expect(help.stdout).toMatch(/--audience <daily\|weekly\|handover\|client\|worklog\|allocation>\s+required/);
+    expect(help.stdout).toMatch(/--audience <daily\|weekly\|handover\|client\|worklog\|timesheet\|allocation>\s+required/);
     expect(help.stdout).toMatch(/--excel\s+optional/);
   });
 

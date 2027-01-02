@@ -48,6 +48,8 @@ export function seedDemo(service: DaydiffService, fixturesRoot: string, options:
     service.importIssues(DEMO_PROFILE_ID, join(root, 'issues.csv'));
     const policy = JSON.parse(awaitJson(join(root, 'policy-DEMO-1.json'))) as unknown;
     service.importPolicy(DEMO_PROFILE_ID, policy);
+    // The demo shows finance allocation, so it turns the optional feature on.
+    service.repo.updateGlobalSettings({ preferences: { financeEnabled: true } });
 
     const activities = service.repo.listActivities(DEMO_PROFILE_ID);
     const portal = findByIssue(activities, 'APP-42');

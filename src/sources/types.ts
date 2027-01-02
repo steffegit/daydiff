@@ -28,6 +28,8 @@ export interface ReadResult {
 export interface AdapterContext {
   timezone: string;
   cursor?: string | null;
+  /** The user's own email, when set: calendar readers use it to find the user's reply to an invitation. */
+  selfEmail?: string | null;
 }
 
 export interface SourceAdapter {
@@ -38,4 +40,6 @@ export interface SourceAdapter {
   readSince(locator: string, context: AdapterContext): ReadResult;
   resolveEvidence(locator: string, nativeId: string, context: AdapterContext): ImportedRecord | null;
   health(locator: string): { available: boolean; error: string | null };
+  /** Sessions changed since the given time, for the first-run screen. Defaults to counting recent files. */
+  countRecent?(locator: string, sinceMs: number): number;
 }

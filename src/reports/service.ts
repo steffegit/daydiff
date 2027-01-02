@@ -10,6 +10,8 @@ import { activityExcludedByRules, evidenceExcludedByRules } from '../providers/e
 import { providerIdForSourceType } from '../providers/registry.js';
 import { digest } from '../util/id.js';
 import { stringifyCsv } from '../util/csv.js';
+import { isTrackerFormat, timesheetCsv, timesheetMarkdown, timesheetRows, trackerCsv } from './timesheet.js';
+import type { AppPreferences } from '../contracts.js';
 import { localDate } from '../util/time.js';
 
 const ALLOCATION_HEADER = 'work_date,entity,project,cost_center,activity_id,issue,description,confirmed_seconds,billability,budget_category,phase,suggested_treatment,policy_version,reason,review_state,approved_treatment,currency,estimated_cost,evidence_refs';
@@ -56,7 +58,7 @@ function localize(value: string, locale: Locale, noDiacritics: boolean): string 
   return locale === 'ro' && noDiacritics ? stripDiacritics(value) : value;
 }
 
-function titleOf(activity: Activity, locale: Locale, noDiacritics: boolean): string {
+export function titleOf(activity: Activity, locale: Locale, noDiacritics: boolean): string {
   return localize((locale === 'ro' ? activity.titleRo : null) ?? activity.title, locale, noDiacritics);
 }
 
@@ -246,8 +248,9 @@ function jsonBody(audience: Audience, profile: Profile, selection: Selection, ac
 
 export function generateReport(repo: Repository, profile: Profile, input: {
   selectionId: string; audience: Audience; locale: Locale; format: OutputFormat; excel?: boolean;
-  clientId?: string | null; projectId?: string | null;
+  clientId?: string | null; projectId?: string | null; person?: Pick<AppPreferences, 'timesheetName' | 'timesheetEmail'>;
 }): ReportResult {
+  if (isTrackerFormat(input.format) && input.audience !== 'timesheet') throw new Error(`The ${input.format} format is only for the timesheet`);
   const selection = repo.requireSelection(input.selectionId, profile.id);
   for (const evidenceId of selection.evidenceIds) {
     const evidence = repo.requireEvidence(evidenceId);
@@ -304,6 +307,20 @@ export function generateReport(repo: Repository, profile: Profile, input: {
       for (const item of exceptions) lines.push(`- ${item.description ?? ''}: ${item.rationale}`);
       content = `${lines.join('\n')}\n`;
     }
+  } else if (input.audience === 'timesheet') {
+    const rows = timesheetRows(profile, allActivities, (activity) => titleOf(activity, input.locale, profile.noDiacritics));
+    usedActivities = allActivities.filter((activity) => activity.timeEntries.some((entry) => (entry.confirmedSeconds ?? 0) > 0));
+    activityRevisions = Object.fromEntries(usedActivities.map((activity) => [activity.id, activity.revision]));
+    const person = input.person ?? { timesheetName: '', timesheetEmail: '' };
+    if (isTrackerFormat(input.format)) {
+      content = trackerCsv(input.format, rows, person, input.excel);
+      if (input.format === 'harvest' && !person.timesheetName) warnings.push('Harvest matches entries by first and last name. Add your name in Settings, General.');
+      if (input.format !== 'harvest' && !person.timesheetEmail) warnings.push(`${input.format === 'toggl' ? 'Toggl' : 'Clockify'} matches entries by email. Add your email in Settings, General.`);
+    } else if (input.format === 'csv') content = timesheetCsv(rows, input.excel);
+    else if (input.format === 'json') content = JSON.stringify({ schemaVersion: SCHEMA_VERSION, audience: 'timesheet', locale: input.locale, rows }, null, 2);
+    else content = timesheetMarkdown(rows, input.locale);
+    const unconfirmed = allActivities.filter((activity) => activity.timeEntries.some((entry) => !entry.confirmedSeconds && (entry.proposedSeconds ?? 0) > 0)).length;
+    if (unconfirmed > 0) warnings.push(`${unconfirmed} ${unconfirmed === 1 ? 'task has' : 'tasks have'} time that is not confirmed yet and is left out.`);
   } else if (input.audience === 'worklog') {
     const built = buildWorklogDrafts(repo, profile, allActivities, input.locale);
     warnings.push(...built.warnings);
