@@ -2,6 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import type { ProviderId, ProviderStatus, SourceType } from '../contracts.js';
+import { hasAiderHistory } from '../sources/editorAgents.js';
 import type {
   ProviderCandidateDefinition, ProviderDefinition, ProviderPathContext, ProviderStatusInput,
 } from './types.js';
@@ -20,12 +21,25 @@ export function providerPathContext(overrides: { home?: string; env?: NodeJS.Pro
   return { home: overrides.home ?? (envHome || homedir()), env, platform };
 }
 
+/** A path with the home folder shown as ~, for display. */
+export function homeRelativePath(path: string, home: string): string {
+  if (home && (path === home || path.startsWith(`${home}/`) || path.startsWith(`${home}\\`))) return `~${path.slice(home.length)}`;
+  return path;
+}
+
+/** The path as it is on disk, so ~/Projects and ~/projects on a case-insensitive disk are one folder. */
+export function onDiskPath(path: string): string {
+  try { return realpathSync.native(path); } catch { return path; }
+}
+
 function uniqueCandidates(candidates: ProviderCandidateDefinition[]): ProviderCandidateDefinition[] {
   const seen = new Set<string>();
   const result: ProviderCandidateDefinition[] = [];
   for (const candidate of candidates) {
-    if (seen.has(candidate.path)) continue;
+    const key = onDiskPath(candidate.path);
+    if (seen.has(candidate.path) || seen.has(key)) continue;
     seen.add(candidate.path);
+    seen.add(key);
     result.push(candidate);
   }
   return result;
@@ -325,6 +339,7 @@ const definitions: ProviderDefinition[] = [
       }
       return uniqueCandidates(candidates);
     },
+    hasHistory: hasAiderHistory,
   },
   {
     id: 'zed',
@@ -424,7 +439,8 @@ export function providerCandidateStatuses(
 ) {
   return definition.candidates(context).map((candidate) => ({
     ...candidate,
-    available: pathAvailable(candidate.kind, candidate.path),
+    available: pathAvailable(candidate.kind, candidate.path) && (definition.hasHistory?.(candidate.path) ?? true),
+    displayPath: homeRelativePath(candidate.path, context.home),
     authorized: isPathAuthorized(candidate.path, authorizedRoots),
   }));
 }

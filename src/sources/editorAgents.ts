@@ -377,6 +377,42 @@ function aiderFiles(locator: string): string[] {
   return result.sort();
 }
 
+const AIDER_PROBE_DIRECTORIES = 5_000;
+const AIDER_PROBE_TTL_MS = 60_000;
+const aiderProbeCache = new Map<string, { at: number; found: boolean }>();
+
+/**
+ * Whether a folder holds any Aider history, stopping at the first file. A code folder that
+ * merely exists is not an Aider history; this keeps it from being offered as one.
+ */
+export function hasAiderHistory(locator: string): boolean {
+  const cached = aiderProbeCache.get(locator);
+  if (cached && Date.now() - cached.at < AIDER_PROBE_TTL_MS) return cached.found;
+  let found = false;
+  try {
+    if (statSync(locator).isFile()) found = true;
+    else {
+      let visited = 0;
+      const walk = (directory: string, depth: number): void => {
+        if (found || depth > AIDER_MAX_DEPTH || visited >= AIDER_PROBE_DIRECTORIES) return;
+        visited += 1;
+        let entries;
+        try { entries = readdirSync(directory, { withFileTypes: true }); } catch { return; }
+        if (entries.some((entry) => entry.isFile() && entry.name === AIDER_HISTORY_FILE)) { found = true; return; }
+        for (const entry of entries) {
+          if (found) return;
+          if (!entry.isDirectory() || AIDER_SKIP.has(entry.name)) continue;
+          if (entry.name.startsWith('.') && entry.name !== '.config') continue;
+          walk(join(directory, entry.name), depth + 1);
+        }
+      };
+      walk(locator, 0);
+    }
+  } catch { found = false; }
+  aiderProbeCache.set(locator, { at: Date.now(), found });
+  return found;
+}
+
 /** Aider writes its start line in the machine's local time, without an offset. */
 function aiderStart(value: string): string | null {
   const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(value.trim());
@@ -595,13 +631,21 @@ export const geminiCliAdapter = withCount(createProviderAdapter(
   'Gemini CLI data directory is missing or unreadable',
 ), countGemini);
 
-export const aiderAdapter = withCount(createProviderAdapter(
+const aiderBase = withCount(createProviderAdapter(
   'aider',
   'aider-history-1.0',
   'Finds .aider.chat.history.md files in the chosen folder and reads them into redacted threads.',
   readAider,
   'Aider folder is missing or unreadable',
 ), countAider);
+
+export const aiderAdapter: SourceAdapter = {
+  ...aiderBase,
+  preview(locator, context) {
+    const preview = aiderBase.preview(locator, context);
+    return { ...preview, available: preview.available && hasAiderHistory(locator) };
+  },
+};
 
 export const zedAdapter = withCount(createProviderAdapter(
   'zed',

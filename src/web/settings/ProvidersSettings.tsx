@@ -216,7 +216,7 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
                   <div className="provider-locations grid gap-1">
                     <span className="text-[12px] text-muted-foreground">{t('providers.candidateLocations')}</span>
                     {provider.candidates.length === 0 && <p className="text-[12.5px] text-faint">{t('providers.noCandidates')}</p>}
-                    {provider.candidates.map((candidate) => (
+                    {provider.candidates.filter((candidate) => candidate.available || locator === candidate.path).map((candidate) => (
                       <button
                         key={candidate.id}
                         type="button"
@@ -230,7 +230,7 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
                       >
                         <span className={cn('size-3 shrink-0 rounded-full border', locator === candidate.path ? 'border-[4px] border-brand' : 'border-input')} aria-hidden="true" />
                         <span className="provider-location-path min-w-0 flex-1">
-                          <code className="block break-all font-mono text-[11.5px] text-secondary-foreground">{candidate.path}</code>
+                          <code className="block break-all font-mono text-[11.5px] text-secondary-foreground" title={candidate.path}>{candidate.displayPath}</code>
                           <span className="block text-[11.5px] text-muted-foreground">{candidate.label}</span>
                         </span>
                         <span className="provider-location-badges flex shrink-0 flex-col items-end text-[11.5px]">
@@ -239,6 +239,15 @@ export function ProvidersSettings({ state, onChanged, onOpenManualImport, onErro
                         </span>
                       </button>
                     ))}
+                    {(() => {
+                      const missing = provider.candidates.filter((candidate) => !candidate.available && locator !== candidate.path);
+                      if (missing.length === 0) return null;
+                      return (
+                        <p className="provider-locations-missing text-[11.5px] leading-relaxed text-faint">
+                          {t('providers.alsoChecked', { paths: missing.map((candidate) => candidate.displayPath).join(', ') })}
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   {detectionOnly ? (
